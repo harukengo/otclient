@@ -11,7 +11,7 @@ CaveBot.Config.setup = function()
 
   add("ping", "Server ping", 100)
   add("walkDelay", "Walk delay", 10)
-  add("mapClick", "Use map click", false)
+  add("mapClick", "Use map click", true)  -- BRTibia: anda pelo caminho inteiro (autowalk do servidor), sem parar a cada sqm
   add("mapClickDelay", "Map click delay", 100)
   add("ignoreFields", "Ignore fields", false)
   add("skipBlocked", "Skip blocked path", false)
