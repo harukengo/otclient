@@ -383,7 +383,7 @@ void ProtocolGame::sendBuyItem(const uint16_t itemId, const uint8_t subType, con
     if (g_game.getFeature(Otc::GameDoubleShopSellAmount))
         msg->addU16(amount);
     else
-        msg->addU8(static_cast<uint8_t>(amount));
+        msg->addU8(static_cast<uint8_t>(std::min<uint16_t>(amount, 255))); // BRTibia: sem "dar a volta" (300 virava 44)
     msg->addU8(ignoreCapacity);
     msg->addU8(buyWithBackpack);
     send(msg);
@@ -398,7 +398,7 @@ void ProtocolGame::sendSellItem(const uint16_t itemId, const uint8_t subType, co
     if (g_game.getFeature(Otc::GameDoubleShopSellAmount))
         msg->addU16(amount);
     else
-        msg->addU8(static_cast<uint8_t>(amount));
+        msg->addU8(static_cast<uint8_t>(std::min<uint16_t>(amount, 255))); // BRTibia: sem "dar a volta" (300 virava 44)
     msg->addU8(ignoreEquipped);
     send(msg);
 }

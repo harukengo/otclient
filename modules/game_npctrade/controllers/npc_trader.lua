@@ -589,8 +589,16 @@ function brtibiaVenderFila(queue, substituir)
     if substituir then
         brtibiaFila = {}
     end
+    -- o pacote de venda do 8.60 leva a quantidade em 1 byte: acima de 255 ela "dava a volta"
+    -- (300 viraria 44). Quebra em partes de no maximo 100, como o cliente classico.
+    local maximo = g_game.getFeature(GameDoubleShopSellAmount) and 10000 or 100
     for _, entry in ipairs(queue) do
-        table.insert(brtibiaFila, entry)
+        local restante = tonumber(entry[2]) or 0
+        while restante > 0 do
+            local n = math.min(restante, maximo)
+            table.insert(brtibiaFila, {entry[1], n, entry[3]})
+            restante = restante - n
+        end
     end
     if not brtibiaFilaEvento then
         brtibiaProximaVenda()

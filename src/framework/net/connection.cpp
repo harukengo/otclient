@@ -254,8 +254,10 @@ void Connection::onConnect(const std::error_code& error)
         const asio::ip::tcp::no_delay option(true);
         m_socket.set_option(option);
 
-        if (m_connectCallback)
-            m_connectCallback();
+        if (m_connectCallback) {
+            const auto callback = m_connectCallback; // pode desconectar la dentro (close() o zera)
+            callback();
+        }
     } else
         handleError(error);
 
@@ -301,7 +303,11 @@ void Connection::onRecv(const std::error_code& error, const size_t recvSize)
         if (!error) {
             if (m_recvCallback) {
                 const auto* header = asio::buffer_cast<const char*>(m_inputStream.data());
-                m_recvCallback((uint8_t*)header, recvSize);
+                // BRTibia: copia o callback antes de chamar. Se ele fechar a conexao (erro no
+                // pacote, desconectar), close() zera m_recvCallback e a funcao em execucao
+                // seria destruida no meio da propria chamada.
+                const auto callback = m_recvCallback;
+                callback((uint8_t*)header, recvSize);
             }
         } else
             handleError(error);
@@ -325,8 +331,11 @@ void Connection::handleError(const std::error_code& error)
         return;
 
     m_error = error;
-    if (m_errorCallback)
-        m_errorCallback(error);
+    if (m_errorCallback) {
+        // BRTibia: copia antes de chamar (o callback costuma desconectar e close() o zera)
+        const auto callback = m_errorCallback;
+        callback(error);
+    }
     if (m_connected || m_connecting)
         close();
 }

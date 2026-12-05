@@ -433,6 +433,10 @@ void Protocol::onRecv(const InputMessagePtr& inputMessage)
 
 void Protocol::onError(const std::error_code& err)
 {
+    // BRTibia: segura uma referencia enquanto trata o erro. O disconnect() limpa os callbacks
+    // da conexao, que eram os ultimos donos do protocolo em alguns casos; sem isto o objeto
+    // podia ser destruido no meio desta funcao (uso de memoria liberada -> crash ao cair).
+    const auto self = asProtocol();
     callLuaField("onError", err.message(), err.value());
     disconnect();
 }

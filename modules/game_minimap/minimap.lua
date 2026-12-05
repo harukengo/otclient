@@ -4,6 +4,7 @@ local minimapWidget = nil -- bot fix
 local otmm = true
 local BRTIBIA_MINIMAP = '/data/minimap/brtibia.otmm'
 local brtibiaMapaCompleto = false
+local brtibiaMapaCarregado = false -- o mapa completo fica na memoria entre um login e outro
 local oldPos = nil
 local fullscreenWidget
 local virtualFloor = 7
@@ -122,8 +123,6 @@ function mapController:onGameStart()
     }):execute()
 
     -- Load Map
-    g_minimap.clean()
-
     local minimapFile = '/minimap'
     local loadFnc = nil
 
@@ -140,11 +139,20 @@ function mapController:onGameStart()
     -- regravava ~110 MB de minimapa comprimido a cada logout (travada ao sair/trocar de personagem)
     -- e carregava dois arquivos no login. As marcacoes (bandeiras) ficam nas configuracoes e nao
     -- sao afetadas.
+    -- O mapa completo e carregado so no primeiro login da sessao: ao trocar de personagem
+    -- ou relogar ele continua na memoria (antes era apagado e lido de novo, ~110 MB, a cada login).
     brtibiaMapaCompleto = otmm and g_resources.fileExists(BRTIBIA_MINIMAP)
     if brtibiaMapaCompleto then
-        g_minimap.loadOtmm(BRTIBIA_MINIMAP)
-    elseif g_resources.fileExists(minimapFile) then
-        loadFnc(minimapFile)
+        if not brtibiaMapaCarregado then
+            g_minimap.clean()
+            brtibiaMapaCarregado = g_minimap.loadOtmm(BRTIBIA_MINIMAP) ~= false
+        end
+    else
+        g_minimap.clean()
+        brtibiaMapaCarregado = false
+        if g_resources.fileExists(minimapFile) then
+            loadFnc(minimapFile)
+        end
     end
 
     local minimap = currentMinimap()

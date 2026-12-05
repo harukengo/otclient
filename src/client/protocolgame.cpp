@@ -83,6 +83,10 @@ void ProtocolGame::onRecv(const InputMessagePtr& inputMessage)
 
 void ProtocolGame::onError(const std::error_code& error)
 {
+    // BRTibia: processConnectionError() zera o g_game.m_protocolGame e o disconnect() limpa os
+    // callbacks da conexao. Se esses eram os ultimos donos, o protocolo era destruido aqui
+    // dentro e o disconnect() abaixo rodava em memoria liberada (crash ao cair a conexao).
+    const auto self = asProtocol();
     g_game.processConnectionError(error);
     disconnect();
 }
