@@ -1,0 +1,355 @@
+// BRTibia - editor de cavebot com mapa de riscar
+
+CbBotao < Button
+  font: verdana-11px-rounded
+  height: 20
+  text-horizontal-auto-resize: true
+  padding: 0 8 0 8
+  text-offset: 0 1
+
+CbTitulo < Label
+  font: verdana-11px-rounded
+  color: #e8c15a
+  text-auto-resize: true
+
+CbTexto < Label
+  font: verdana-11px-rounded
+  color: #c8c8c8
+  text-wrap: true
+  text-auto-resize: true
+
+CbCartao < Panel
+  background-color: #00000066
+  border-width: 1
+  border-color: #3a3a3a
+  padding: 6
+  layout:
+    type: verticalBox
+    fit-children: true
+    spacing: 4
+
+CbLinha < Panel
+  height: 22
+  layout:
+    type: horizontalBox
+    spacing: 4
+
+CbLegendaLinha < Label
+  font: verdana-11px-rounded
+  color: #e0e0e0
+  text-auto-resize: true
+  text-offset: 15 0
+  height: 15
+
+  UIWidget
+    id: cor
+    size: 9 9
+    anchors.left: parent.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 1
+    phantom: true
+
+CbJanela < MainWindow
+  id: brtCavebot
+  !text: tr('BRTibia - Cavebot no mapa')
+  size: 1040 740
+  padding: 6
+  @onEscape: modules.brt_cavebot.fechar()
+
+  // --- barra de cima
+  Label
+    id: lblNome
+    !text: tr('Cavebot:')
+    font: verdana-11px-rounded
+    color: #e8c15a
+    text-auto-resize: true
+    anchors.top: parent.top
+    anchors.left: parent.left
+    margin-top: 22
+
+  TextEdit
+    id: nome
+    width: 190
+    max-length: 30
+    anchors.verticalCenter: lblNome.verticalCenter
+    anchors.left: lblNome.right
+    margin-left: 5
+
+  CbBotao
+    id: abrir
+    !text: tr('Abrir')
+    !tooltip: tr('Abre um cavebot criado neste editor')
+    anchors.verticalCenter: lblNome.verticalCenter
+    anchors.left: nome.right
+    margin-left: 4
+
+  CbBotao
+    id: novo
+    !text: tr('Novo')
+    !tooltip: tr('Comeca um cavebot vazio')
+    anchors.verticalCenter: lblNome.verticalCenter
+    anchors.left: abrir.right
+    margin-left: 4
+
+  CbBotao
+    id: fechar
+    !text: tr('Fechar')
+    anchors.verticalCenter: lblNome.verticalCenter
+    anchors.right: parent.right
+
+  Label
+    id: ajuda
+    font: verdana-11px-rounded
+    color: #9a9a9a
+    anchors.verticalCenter: lblNome.verticalCenter
+    anchors.left: novo.right
+    anchors.right: fechar.left
+    margin-left: 10
+    margin-right: 6
+    text-align: left
+
+  // --- barra de ferramentas
+  Panel
+    id: ferramentas
+    height: 24
+    anchors.top: nome.bottom
+    anchors.left: parent.left
+    anchors.right: painel.left
+    margin-top: 6
+    margin-right: 6
+    layout:
+      type: horizontalBox
+      spacing: 4
+
+    CbBotao
+      id: riscando
+      !tooltip: tr('O que o risco esquerdo desenha: HUNT (a volta da caca), IDA ao refil ou VOLTA do refil')
+    CbBotao
+      id: modo
+      !tooltip: tr('riscar = desenha | mover = arrasta o mapa | apagar = apaga pontos e riscos onde passar')
+    CbBotao
+      id: desfazer
+      !text: tr('Desfazer')
+      !tooltip: tr('Desfaz o ultimo risco ou alteracao (Ctrl+Z)')
+    CbBotao
+      id: emMim
+      !text: tr('Em mim')
+      !tooltip: tr('Centraliza o mapa no seu personagem')
+    CbBotao
+      id: escadas
+      !text: tr('Escadas')
+      !tooltip: tr('Mostra escadas, buracos, cordas, portas e teleportes da area visivel')
+    CbBotao
+      id: legenda
+      !text: tr('Legenda')
+    CbBotao
+      id: subir
+      !text: tr('Subir')
+      !tooltip: tr('Andar de cima (Ctrl+roda do mouse)')
+    Label
+      id: andar
+      font: verdana-11px-rounded
+      color: #e8c15a
+      text-auto-resize: true
+      margin-top: 4
+    CbBotao
+      id: descer
+      !text: tr('Descer')
+      !tooltip: tr('Andar de baixo (Ctrl+roda do mouse)')
+
+  // --- mapa
+  UIWidget
+    id: moldura
+    image-source: /images/ui/1pixel_down_frame
+    image-border: 1
+    background-color: #000000
+    anchors.top: ferramentas.bottom
+    anchors.left: parent.left
+    anchors.right: painel.left
+    anchors.bottom: parent.bottom
+    margin-top: 6
+    margin-right: 6
+
+    Minimap
+      id: mapa
+      anchors.fill: parent
+      margin: 1
+
+    Panel
+      id: legendaPainel
+      anchors.left: parent.left
+      anchors.bottom: parent.bottom
+      margin: 6
+      width: 330
+      background-color: #000000d0
+      border-width: 1
+      border-color: #555555
+      padding: 5
+      phantom: true
+      layout:
+        type: verticalBox
+        fit-children: true
+        spacing: 1
+
+    Label
+      id: coordenada
+      font: verdana-11px-rounded
+      color: #ffffff
+      background-color: #000000a0
+      text-auto-resize: true
+      padding: 2
+      anchors.top: parent.top
+      anchors.right: parent.right
+      margin: 4
+      phantom: true
+
+  // --- painel da direita
+  Panel
+    id: painel
+    width: 285
+    anchors.top: nome.bottom
+    anchors.right: parent.right
+    anchors.bottom: parent.bottom
+    margin-top: 6
+    layout:
+      type: verticalBox
+      spacing: 6
+
+    CbCartao
+      id: cartaoHunt
+      CbTitulo
+        !text: tr('1  Hunt')
+      CbTexto
+        id: textoHunt
+        !text: tr('Risque a hunt no mapa ou abra um cavebot.')
+      CbLinha
+        Label
+          !text: tr('Espacamento (sqm)')
+          font: verdana-11px-rounded
+          color: #c8c8c8
+          text-auto-resize: true
+          margin-top: 4
+        TextEdit
+          id: espacamento
+          width: 40
+          max-length: 2
+      CbLinha
+        CbBotao
+          id: gerar
+          !text: tr('Gerar waypoints')
+          !tooltip: tr('Transforma o risco da hunt em waypoints do CaveBot')
+        CbBotao
+          id: magicWall
+          !text: tr('Magic Wall (clique)')
+          !tooltip: tr('Liga o modo: cada clique no mapa marca (ou desmarca) um sqm onde o bot solta Magic Wall ao passar')
+      CbBotao
+        id: limpar
+        !text: tr('Limpar tudo')
+
+    CbCartao
+      id: cartaoRefil
+      CbTitulo
+        !text: tr('2  Refil')
+      ComboBox
+        id: refil
+        height: 22
+      CbTexto
+        id: textoRefil
+
+    CbCartao
+      id: cartaoOpcoes
+      CbTitulo
+        !text: tr('3  Opcoes')
+      CbLinha
+        Label
+          !text: tr('Vender o loot')
+          font: verdana-11px-rounded
+          color: #c8c8c8
+          text-auto-resize: true
+          margin-top: 4
+        ComboBox
+          id: vender
+          width: 150
+      CheckBox
+        id: cube
+        !text: tr('Refil de emergencia com !cube')
+        !tooltip: tr('Sem potion ou com pouca capacidade, o bot usa !cube para ir direto a cidade do refil (10k, precisa do item do cube na backpack). Depois volta andando.')
+        font: verdana-11px-rounded
+        text-auto-resize: true
+
+    CbCartao
+      id: cartaoConferencia
+      CbTitulo
+        !text: tr('Conferencia')
+      CbTexto
+        id: conferencia
+      CbBotao
+        id: salvar
+        !text: tr('Salvar e carregar cavebot')
+        height: 26
+
+    CbTexto
+      id: rodape
+      color: #9a9a9a
+
+CbMarca < UIWidget
+  phantom: true
+  size: 5 5
+
+CbRotulo < UIWidget
+  phantom: true
+  font: verdana-11px-rounded
+  color: #000000
+  text-align: center
+  size: 13 13
+  border-width: 1
+  border-color: #000000
+
+CbAbrirJanela < MainWindow
+  !text: tr('Abrir cavebot')
+  size: 300 330
+  @onEscape: self:destroy()
+
+  TextList
+    id: lista
+    anchors.top: parent.top
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.bottom: abrirBtn.top
+    margin-bottom: 8
+    vertical-scrollbar: listaBarra
+    focusable: false
+
+  VerticalScrollBar
+    id: listaBarra
+    anchors.top: lista.top
+    anchors.bottom: lista.bottom
+    anchors.right: lista.right
+    step: 14
+    pixels-scroll: true
+
+  Button
+    id: abrirBtn
+    !text: tr('Abrir')
+    width: 80
+    anchors.bottom: parent.bottom
+    anchors.right: cancelar.left
+    margin-right: 6
+
+  Button
+    id: cancelar
+    !text: tr('Cancelar')
+    width: 80
+    anchors.bottom: parent.bottom
+    anchors.right: parent.right
+    @onClick: self:getParent():destroy()
+
+CbAbrirItem < Label
+  font: verdana-11px-rounded
+  height: 16
+  text-offset: 4 1
+  focusable: true
+  background-color: alpha
+  $focus:
+    background-color: #ffffff22
+    color: #ffffff

@@ -1,0 +1,1130 @@
+-- BRTibia - editor de cavebot com mapa de riscar
+-- Janela grande com o mapa completo do servidor: risca a hunt, gera os waypoints, calcula o refil
+-- (ida e volta ate o NPC de potions mais perto, passando por escadas, cordas e portas) e grava o
+-- script no CaveBot do vBot (pasta /bot/vBot_4.8/cavebot_configs).
+
+local PASTA = '/brt_cavebot'
+local BOT_PREFERIDO = 'vBot_4.8'
+local LOOT_BOOK = 37053         -- Loot Seller Book (id do cliente; no servidor e 41888)
+local CUBE_ITEM = 19369         -- item que o !cube exige na backpack (id do cliente)
+local MW_RUNA = 3180            -- magic wall rune (id do cliente)
+local CORDA, PA = 3003, 3457
+local MAX_MARCAS = 2600
+local MAX_PONTOS = 4000
+
+local COR = {
+    risco = '#ffd700', wp = '#ff3030', inicio = '#30e030', acao = '#ff40ff', ida = '#ff8c00',
+    volta = '#30b0ff', passagem = '#ffffff', npc = '#9cff2e', sobe = '#00e5ff', desce = '#ff7a1a',
+    mw = '#9a5cff', problema = '#ff0000',
+}
+local LEGENDA = {
+    {'risco', 'Risco da hunt (antes de gerar os waypoints)'},
+    {'wp', 'Waypoint da hunt'},
+    {'inicio', 'Inicio da hunt (a volta recomeca aqui)'},
+    {'acao', "Ponto com acao ou 'pisa exato' (botao direito)"},
+    {'ida', 'Caminho da IDA do refil (calculado ou desenhado)'},
+    {'volta', 'Caminho da VOLTA do refil (calculado ou desenhado)'},
+    {'passagem', 'Escada / corda / porta no caminho do refil'},
+    {'npc', 'Onde compra (NPC do refil)'},
+    {'sobe', 'Passagem que SOBE (escada, rampa)'},
+    {'desce', 'Passagem que DESCE (escada, buraco)'},
+    {'usar', 'Borda branca: usar item (escada de mao, corda...)'},
+    {'mw', 'Magic Wall'},
+}
+local TRECHOS = {'hunt', 'ida', 'volta'}
+local NOME_TRECHO = {hunt = 'HUNT', ida = 'IDA', volta = 'VOLTA'}
+local MODOS = {'riscar', 'mover', 'apagar'}
+
+local janela, mapa, P
+local trecho, modo = 'hunt', 'riscar'
+local modoMW, mostrarEscadas, mostrarLegenda = false, true, true
+local marcas = {}
+local zDesenhado
+local riscando, apagando, arrastando
+local desfazerPilha = {}
+local eventoRedesenho, eventoEscadas
+local calculando = false
+local botao
+
+---------------------------------------------------------------- utilidades
+local function copia(p) return {x = p.x, y = p.y, z = p.z} end
+local dist = function(a, b) return math.max(math.abs(a.x - b.x), math.abs(a.y - b.y)) end
+local function msg(t) if janela then janela.rodape:setText(t) end end
+
+local function novoProjeto()
+    return {
+        nome = '', espaco = 5,
+        tracos = {hunt = {}, ida = {}, volta = {}},  -- cada traco = lista de posicoes
+        wps = {}, inicio = 1,
+        mw = {},
+        refil = 'auto', vender = 'book', cube = false,
+        calc = nil,  -- refil calculado
+    }
+end
+
+local function guardarDesfazer()
+    local copiaP = {}
+    for k, v in pairs(P) do if k ~= 'calc' then copiaP[k] = v end end
+    local ok, texto = pcall(json.encode, copiaP)
+    if not ok then return end
+    desfazerPilha[#desfazerPilha + 1] = texto
+    if #desfazerPilha > 40 then table.remove(desfazerPilha, 1) end
+end
+
+local function nomeLimpo(t) return (t or ''):gsub('[^%w_%-]', ''):sub(1, 30) end
+
+local function pastaBot()
+    -- o script usa acoes do vBot 4.8 (supplyCheck, BuySupplies, OpenDoors): grava sempre nele quando existir
+    if g_resources.directoryExists('/bot/' .. BOT_PREFERIDO) then
+        if not g_resources.directoryExists('/bot/' .. BOT_PREFERIDO .. '/cavebot_configs') then
+            pcall(g_resources.makeDir, '/bot/' .. BOT_PREFERIDO .. '/cavebot_configs')
+        end
+        return BOT_PREFERIDO
+    end
+    local atual
+    pcall(function() atual = modules.game_bot.contentsPanel.config:getCurrentOption().text end)
+    if atual and g_resources.directoryExists('/bot/' .. atual .. '/cavebot_configs') then return atual end
+    return nil
+end
+
+---------------------------------------------------------------- desenho
+local function limparMarcas()
+    for _, w in ipairs(marcas) do if not w:isDestroyed() then w:destroy() end end
+    marcas = {}
+end
+
+local function marca(pos, cor, tam, borda, texto, dica)
+    if #marcas >= MAX_MARCAS then return nil end
+    local w = g_ui.createWidget(texto and 'CbRotulo' or 'CbMarca', mapa)
+    w:setSize({width = tam, height = tam})
+    w:setBackgroundColor(cor)
+    if borda then w:setBorderWidth(1) w:setBorderColor(borda) end
+    if texto then w:setText(texto) end
+    if dica then w:setTooltip(dica) w:setPhantom(false) end
+    mapa:centerInPosition(w, pos)
+    marcas[#marcas + 1] = w
+    return w
+end
+
+-- pontinhos entre dois pontos do mesmo andar
+local function linha(a, b, cor, passo)
+    local d = dist(a, b)
+    if d <= 1 then return end
+    passo = passo or 2
+    for k = passo, d - 1, passo do
+        marca({x = math.floor(a.x + (b.x - a.x) * k / d + 0.5), y = math.floor(a.y + (b.y - a.y) * k / d + 0.5), z = a.z}, cor, 2)
+    end
+end
+
+local function passoPeloZoom()
+    local z = mapa:getZoom()
+    if z >= 2 then return 1 elseif z >= 0 then return 2 elseif z >= -1 then return 3 end
+    return 5
+end
+
+local function desenharCaminho(lista, cor, z, passo)
+    local ant
+    for i, p in ipairs(lista) do
+        if p.z == z then
+            if ant and ant.z == z then linha(ant, p, cor .. 'cc', passo) end
+            marca(p, cor, 4)
+        end
+        ant = p
+    end
+end
+
+local function desenharEscadas(z)
+    if not mostrarEscadas then return end
+    local w, h = mapa:getWidth(), mapa:getHeight()
+    local a = mapa:getTilePosition({x = mapa:getX() + 2, y = mapa:getY() + 2})
+    local b = mapa:getTilePosition({x = mapa:getX() + w - 2, y = mapa:getY() + h - 2})
+    if not a or not b then return end
+    local lista = CAMINHO.passagensNaArea(z, a.x, a.y, b.x, b.y, 500)
+    for _, p in ipairs(lista) do
+        local cor
+        if p.t == 'P' then cor = '#c08040'
+        elseif p.t == 'T' then cor = COR.passagem
+        elseif CAMINHO.SOBE[p.t] then cor = COR.sobe
+        else cor = COR.desce end
+        local tipo = ({D = 'desce', N = 'sobe', S = 'sobe', E = 'sobe', W = 'sobe', L = 'escada de mao (use)',
+            R = 'buraco de corda', G = 'bueiro (use)', T = 'teleporte', P = 'porta'})[p.t]
+        marca(p, cor, 6, CAMINHO.USAR[p.t] and '#ffffff' or '#000000', nil,
+            string.format('%s (%d, %d, %d)', tipo or p.t, p.x, p.y, p.z))
+    end
+end
+
+local function redesenhar()
+    if not mapa then return end
+    eventoRedesenho = nil
+    limparMarcas()
+    local z = mapa:getCameraPosition().z
+    zDesenhado = z
+    local passo = passoPeloZoom()
+    janela.ferramentas.andar:setText(tr('andar') .. ' ' .. z)
+
+    -- refil calculado/desenhado
+    if P.calc then
+        desenharCaminho(P.calc.volta or {}, COR.volta, z, passo)
+        desenharCaminho(P.calc.ida or {}, COR.ida, z, passo)
+        for _, q in ipairs(P.calc.passagens or {}) do
+            if q.z == z then marca(q, COR.passagem, 7, '#000000', nil, q.dica) end
+        end
+        if P.calc.npc and P.calc.npc.z == z then
+            marca(P.calc.npc, COR.npc, 11, '#000000', nil, P.calc.npc.nome)
+        end
+    end
+    for _, t in ipairs({'ida', 'volta'}) do
+        for _, tr_ in ipairs(P.tracos[t]) do desenharCaminho(tr_, COR[t], z, passo) end
+    end
+
+    -- hunt
+    if #P.wps == 0 then
+        for _, tr_ in ipairs(P.tracos.hunt) do
+            local ant
+            for _, p in ipairs(tr_) do
+                if p.z == z and (not ant or dist(ant, p) >= passo or ant.z ~= z) then marca(p, COR.risco, 3) ant = p end
+            end
+        end
+    else
+        local n = #P.wps
+        for i, w in ipairs(P.wps) do
+            local prox = P.wps[i % n + 1]
+            if w.z == z and prox and prox.z == z and (i < n or n > 2) then
+                linha(w, prox, (w.problema and COR.problema or COR.wp) .. '99', passo + 1)
+            end
+        end
+        for i, w in ipairs(P.wps) do
+            if w.z == z then
+                local dica = string.format('Waypoint %d (%d, %d, %d)%s%s', i, w.x, w.y, w.z,
+                    w.exato and ' - pisa exato' or '', w.acao and (' - ' .. w.acao) or '')
+                if i == P.inicio then
+                    marca(w, COR.inicio, 9, '#000000', nil, 'Inicio da hunt - ' .. dica)
+                elseif w.exato or w.acao then
+                    marca(w, COR.acao, 7, '#000000', nil, dica)
+                else
+                    marca(w, w.problema and COR.problema or COR.wp, 6, w.problema and '#ffffff' or nil, nil, dica)
+                end
+            end
+        end
+    end
+    for _, m in ipairs(P.mw) do
+        if m.z == z then marca(m, COR.mw, 8, '#ffffff', nil, string.format('Magic Wall (%d, %d, %d)', m.x, m.y, m.z)) end
+    end
+    desenharEscadas(z)
+end
+
+local function pedirRedesenho()
+    if eventoRedesenho then return end
+    eventoRedesenho = scheduleEvent(redesenhar, 30)
+end
+
+---------------------------------------------------------------- conferencia
+local function atualizarConferencia()
+    if not janela then return end
+    local L = {}
+    local function add(cor, t) L[#L + 1] = '{' .. t .. ', ' .. cor .. '}\n' end
+    local ok = true
+    if #P.wps == 0 then
+        if #P.tracos.hunt > 0 then add('#ffb000', '! gere os waypoints da hunt') else add('#ff6060', '! risque a hunt no mapa') end
+        ok = false
+    else
+        local prob = 0
+        for _, w in ipairs(P.wps) do if w.problema then prob = prob + 1 end end
+        add('#80ff80', '+ ' .. #P.wps .. ' waypoints na hunt')
+        if prob > 0 then add('#ff6060', '! ' .. prob .. ' waypoint(s) sem caminho (em vermelho)') ok = false end
+    end
+    if calculando then
+        add('#ffd060', '... calculando o refil')
+        ok = false
+    elseif P.calc and P.calc.ida and #P.calc.ida > 0 then
+        add('#80ff80', '+ refil: ' .. (P.calc.npc and P.calc.npc.nome or '?'))
+        if P.calc.aviso then add('#ffb000', '! ' .. P.calc.aviso) end
+    else
+        add('#ff6060', '! refil sem caminho (veja o cartao Refil)')
+        ok = false
+    end
+    if P.vender == 'book' then add('#c8c8ff', '+ loot seller book no fim da volta e antes de comprar') end
+    if #P.mw > 0 then add('#c8a0ff', '+ ' .. #P.mw .. ' magic wall(s)') end
+    if P.cube then
+        if P.calc and P.calc.cidade and P.calc.cidade ~= '' then
+            add('#c8c8ff', '+ emergencia: !cube ' .. P.calc.cidade)
+        else
+            add('#ffb000', '! !cube: o NPC do refil nao fica numa cidade do cube')
+        end
+    end
+    local nome = nomeLimpo(janela.nome:getText())
+    local bot = pastaBot()
+    if nome == '' then
+        add('#ff6060', '! digite o nome do cavebot')
+        ok = false
+    elseif not bot then
+        add('#ff6060', '! nao achei a pasta do vBot (abra o bot uma vez)')
+        ok = false
+    elseif g_resources.fileExists('/bot/' .. bot .. '/cavebot_configs/' .. nome .. '.cfg') then
+        add('#ffd060', '  vai substituir ' .. nome .. ' (o antigo vai para backup)')
+    end
+    janela.cartaoConferencia.conferencia:setColoredText(table.concat(L))
+    janela.cartaoConferencia.salvar:setEnabled(#P.wps >= 2 and not calculando and nome ~= '' and bot ~= nil)
+    return ok
+end
+
+---------------------------------------------------------------- hunt: risco e waypoints
+local function adicionarPonto(pos)
+    if not pos then return end
+    local lista = P.tracos[trecho]
+    local tr_ = lista[#lista]
+    if not tr_ then return end
+    local ult = tr_[#tr_]
+    if ult and ult.x == pos.x and ult.y == pos.y and ult.z == pos.z then return end
+    local total = 0
+    for _, t in ipairs(lista) do total = total + #t end
+    if total >= MAX_PONTOS then msg(tr('Limite de pontos atingido neste trecho.')) return end
+    -- mouse rapido: completa os sqm entre o ultimo ponto e o atual
+    if ult and ult.z == pos.z then
+        local d = dist(ult, pos)
+        for k = 1, d - 1 do
+            tr_[#tr_ + 1] = {x = math.floor(ult.x + (pos.x - ult.x) * k / d + 0.5), y = math.floor(ult.y + (pos.y - ult.y) * k / d + 0.5), z = pos.z}
+        end
+    end
+    tr_[#tr_ + 1] = copia(pos)
+end
+
+local function validarWaypoints()
+    for _, w in ipairs(P.wps) do w.problema = nil end
+    local n = #P.wps
+    for i = 1, n do
+        local a, b = P.wps[i], P.wps[i % n + 1]
+        if a.z == b.z and not a.acao and (i < n or n > 2) then
+            if dist(a, b) > 35 or not CAMINHO.caminhar(a, b) then a.problema = true end
+        end
+    end
+end
+
+local calcularRefil
+
+local function gerarWaypoints()
+    local pts = {}
+    for _, t in ipairs(P.tracos.hunt) do for _, p in ipairs(t) do pts[#pts + 1] = p end end
+    if #pts < 2 then msg(tr('Risque a hunt no mapa primeiro (botao esquerdo, com "Riscando: HUNT").')) return end
+    CAMINHO.carregar()
+    guardarDesfazer()
+    local esp = math.max(2, math.min(15, tonumber(janela.cartaoHunt:recursiveGetChildById('espacamento'):getText()) or 5))
+    P.espaco = esp
+    local wps = {}
+    local avisos = 0
+    local function add(p, extra)
+        local w = copia(p)
+        if extra then for k, v in pairs(extra) do w[k] = v end end
+        wps[#wps + 1] = w
+        return w
+    end
+    add(pts[1])
+    for i = 2, #pts do
+        local p, ant = pts[i], pts[i - 1]
+        local ult = wps[#wps]
+        if p.z ~= ant.z then
+            -- o risco trocou de andar: waypoint em cima da escada/buraco mais perto
+            local pas = CAMINHO.passagemParaAndar(ant, p.z, 6, p)
+            if pas then
+                local acao = ({L = 'escada', R = 'corda', G = 'bueiro'})[pas.t]
+                add(pas, {acao = acao})
+                if pas.chega then add(pas.chega) end
+            else
+                avisos = avisos + 1
+                add(ant)
+                add(p)
+            end
+        else
+            local pas = CAMINHO.passagemEm(p)
+            if pas and pas.t == 'P' then
+                add(p, {acao = 'porta'})
+            elseif dist(ult, p) >= esp or ult.z ~= p.z then
+                add(p)
+            end
+        end
+    end
+    local ultimo = pts[#pts]
+    if dist(wps[#wps], ultimo) >= 2 or wps[#wps].z ~= ultimo.z then add(ultimo) end
+    P.wps = wps
+    P.inicio = 1
+    validarWaypoints()
+    redesenhar()
+    msg(string.format(('%d waypoints gerados.'), #wps) .. (avisos > 0 and (' ' .. avisos .. ' troca(s) de andar sem escada perto do risco.') or ''))
+    calcularRefil()
+end
+
+local function waypointPerto(pos)
+    local melhor, md
+    for i, w in ipairs(P.wps) do
+        if w.z == pos.z then
+            local d = dist(w, pos)
+            if d <= 1 and (not md or d < md) then melhor, md = i, d end
+        end
+    end
+    return melhor
+end
+
+local function apagarEm(pos)
+    local mudou = false
+    for _, t in ipairs(TRECHOS) do
+        for _, tr_ in ipairs(P.tracos[t]) do
+            for i = #tr_, 1, -1 do
+                if tr_[i].z == pos.z and dist(tr_[i], pos) <= 1 then table.remove(tr_, i) mudou = true end
+            end
+        end
+    end
+    for i = #P.wps, 1, -1 do
+        local w = P.wps[i]
+        if w.z == pos.z and dist(w, pos) <= 1 then
+            table.remove(P.wps, i)
+            if P.inicio > #P.wps then P.inicio = 1 end
+            mudou = true
+        end
+    end
+    for i = #P.mw, 1, -1 do
+        if P.mw[i].z == pos.z and dist(P.mw[i], pos) <= 0 then table.remove(P.mw, i) mudou = true end
+    end
+    if mudou then pedirRedesenho() end
+    return mudou
+end
+
+local function alternarMW(pos)
+    guardarDesfazer()
+    for i, m in ipairs(P.mw) do
+        if m.x == pos.x and m.y == pos.y and m.z == pos.z then table.remove(P.mw, i) redesenhar() atualizarConferencia() return end
+    end
+    P.mw[#P.mw + 1] = copia(pos)
+    redesenhar()
+    atualizarConferencia()
+end
+
+local function menuWaypoint(i, mousePos)
+    local w = P.wps[i]
+    if not w then return end
+    local menu = g_ui.createWidget('PopupMenu')
+    menu:setGameMenu(true)
+    local function mudar(f) return function() guardarDesfazer() f() validarWaypoints() redesenhar() atualizarConferencia() end end
+    menu:addOption(w.exato and tr('Nao pisar exato') or tr('Pisar exato neste sqm'), mudar(function() w.exato = not w.exato end))
+    menu:addOption(tr('Comecar a hunt aqui'), mudar(function() P.inicio = i end))
+    menu:addSeparator()
+    menu:addOption(tr('Usar corda aqui'), mudar(function() w.acao = 'corda' end))
+    menu:addOption(tr('Usar pa aqui'), mudar(function() w.acao = 'pa' end))
+    menu:addOption(tr('Usar escada de mao / alavanca aqui'), mudar(function() w.acao = 'escada' end))
+    menu:addOption(tr('Abrir porta aqui'), mudar(function() w.acao = 'porta' end))
+    menu:addOption(tr('Falar algo aqui...'), function()
+        local caixa
+        caixa = displayGeneralBox(tr('Falar'), tr('O que o personagem fala ao chegar neste waypoint?'), {
+            {text = tr('Ok'), callback = function()
+                local t = caixa.edit and caixa.edit:getText() or ''
+                caixa:destroy()
+                t = t:gsub('[\r\n:]', ' '):sub(1, 60)
+                if t ~= '' then guardarDesfazer() w.acao = 'falar:' .. t redesenhar() end
+            end},
+            {text = tr('Cancelar'), callback = function() caixa:destroy() end},
+        })
+        caixa.edit = g_ui.createWidget('TextEdit', caixa)
+        caixa.edit:setWidth(220)
+        caixa.edit:focus()
+    end)
+    if w.acao then menu:addOption(tr('Tirar a acao'), mudar(function() w.acao = nil end)) end
+    menu:addSeparator()
+    menu:addOption(tr('Apagar este waypoint'), mudar(function()
+        table.remove(P.wps, i)
+        if P.inicio > #P.wps then P.inicio = 1 end
+    end))
+    menu:display(mousePos)
+end
+
+---------------------------------------------------------------- refil
+local function pontosDoCaminho(res, esp)
+    -- converte o caminho calculado em waypoints (a cada "esp" sqm e em cada passagem)
+    local wps, pass = {}, {}
+    local function add(p, extra)
+        local w = copia(p)
+        if extra then for k, v in pairs(extra) do w[k] = v end end
+        wps[#wps + 1] = w
+    end
+    for _, t in ipairs(res.trechos) do
+        if t.tipo == 'andar' then
+            local n = #t.sqm
+            for i, q in ipairs(t.sqm) do
+                if i % esp == 0 or i == n then add(q) end
+            end
+        else
+            local p = t.p
+            local acao = ({L = 'escada', R = 'corda', G = 'bueiro', P = 'porta'})[p.t]
+            if acao then
+                add(t.de)  -- fica do lado
+                add(p, {acao = acao, chega = t.chega})
+                if p.t == 'P' then add(t.chega) end
+            else
+                add(p, {exato = true})
+            end
+            local tipo = ({D = 'desce', N = 'sobe', S = 'sobe', E = 'sobe', W = 'sobe', L = 'escada de mao', R = 'corda',
+                G = 'bueiro', T = 'teleporte', P = 'porta'})[p.t] or p.t
+            pass[#pass + 1] = {x = p.x, y = p.y, z = p.z, dica = string.format('%s (%d, %d, %d)', tipo, p.x, p.y, p.z)}
+        end
+    end
+    return wps, pass
+end
+
+local function textoRefil(t, cor)
+    if janela then janela.cartaoRefil.textoRefil:setColoredText('{' .. t .. ', ' .. (cor or '#c8c8c8') .. '}') end
+end
+
+local function opcoesRefil()
+    local c = janela.cartaoRefil.refil
+    c:clearOptions()
+    c:addOption(tr('Mais perto (automatico)'), 'auto')
+    for i, r in ipairs(BRTCB_DADOS.refil) do
+        c:addOption(string.format('%s - %s (%d,%d,%d)', r.npc, (r.cidade ~= '' and r.cidade or '?'), r.x, r.y, r.z), i)
+    end
+    c:addOption(tr('Desenhar IDA e VOLTA (manual)'), 'manual')
+end
+
+local idCalculo = 0
+calcularRefil = function()
+    if not janela then return end
+    P.calc = nil
+    idCalculo = idCalculo + 1
+    local meu = idCalculo
+    CAMINHO.cancelar()
+    if #P.wps == 0 then
+        calculando = false
+        textoRefil(tr('Gere os waypoints da hunt para calcular o refil.'))
+        atualizarConferencia()
+        redesenhar()
+        return
+    end
+    local origem = P.wps[P.inicio] or P.wps[1]
+
+    if P.refil == 'manual' then
+        calculando = false
+        local ida, volta = {}, {}
+        for _, t in ipairs(P.tracos.ida) do for _, p in ipairs(t) do ida[#ida + 1] = p end end
+        for _, t in ipairs(P.tracos.volta) do for _, p in ipairs(t) do volta[#volta + 1] = p end end
+        if #ida < 2 or #volta < 2 then
+            textoRefil(tr('Risque a IDA e a VOLTA (troque "Riscando" para IDA e depois VOLTA).'), '#ffb000')
+        else
+            local fim, npc, md = ida[#ida], nil, nil
+            for _, r in ipairs(BRTCB_DADOS.refil) do
+                if r.z == fim.z then
+                    local d = dist(r, fim)
+                    if not md or d < md then npc, md = r, d end
+                end
+            end
+            local function amostra(l)
+                local r = {}
+                for i, p in ipairs(l) do if i == 1 or i == #l or i % 8 == 0 or p.z ~= l[i - 1].z then r[#r + 1] = copia(p) end end
+                return r
+            end
+            P.calc = {ida = amostra(ida), volta = amostra(volta), passagens = {}, manual = true}
+            if npc and md <= 8 then
+                P.calc.npc = {x = npc.x, y = npc.y, z = npc.z, nome = npc.npc}
+                P.calc.cidade = npc.cidade
+                textoRefil(string.format(('Desenhado: compra com %s.'), npc.npc), '#80ff80')
+            else
+                P.calc.aviso = 'o fim da IDA nao esta perto de um NPC de potions'
+                textoRefil(tr('Termine a IDA ao lado do NPC de potions (Dark Rodo ou Ntx Frontline).'), '#ffb000')
+            end
+        end
+        redesenhar()
+        atualizarConferencia()
+        return
+    end
+
+    local candidatos = {}
+    if P.refil == 'auto' then
+        for _, r in ipairs(BRTCB_DADOS.refil) do candidatos[#candidatos + 1] = r end
+        table.sort(candidatos, function(a, b)
+            return dist(a, origem) + math.abs(a.z - origem.z) * 40 < dist(b, origem) + math.abs(b.z - origem.z) * 40
+        end)
+        while #candidatos > 4 do table.remove(candidatos) end
+    else
+        candidatos = {BRTCB_DADOS.refil[P.refil]}
+    end
+    calculando = true
+    atualizarConferencia()
+    local melhor
+    local i = 0
+    local function proximo()
+        if meu ~= idCalculo or not janela then return end
+        i = i + 1
+        local r = candidatos[i]
+        if not r then
+            if not melhor then
+                calculando = false
+                textoRefil(tr('Nao achei caminho ate um NPC de refil. Escolha outro NPC ou desenhe a IDA e a VOLTA (manual).'), '#ff6060')
+                atualizarConferencia()
+                redesenhar()
+                return
+            end
+            -- volta: do NPC ate o inicio da hunt (pode ser outro caminho: buraco nao se sobe)
+            textoRefil(string.format(('Calculando a volta de %s...'), melhor.r.npc), '#ffd060')
+            CAMINHO.buscar(melhor.res.fim, {origem}, function(volta)
+                if meu ~= idCalculo or not janela then return end
+                calculando = false
+                local esp = 10
+                local ida, pIda = pontosDoCaminho(melhor.res, esp)
+                P.calc = {ida = ida, passagens = pIda, npc = {x = melhor.r.x, y = melhor.r.y, z = melhor.r.z, nome = melhor.r.npc},
+                    cidade = melhor.r.cidade, custo = melhor.res.custo, fim = melhor.res.fim}
+                if volta then
+                    local v, pV = pontosDoCaminho(volta, esp)
+                    P.calc.volta = v
+                    for _, q in ipairs(pV) do P.calc.passagens[#P.calc.passagens + 1] = q end
+                else
+                    P.calc.aviso = 'sem caminho de volta: risque a VOLTA'
+                end
+                local npas = #P.calc.passagens
+                textoRefil(string.format(('%s (%s): ida %d sqm%s.'), melhor.r.npc,
+                    (melhor.r.cidade ~= '' and melhor.r.cidade or 'fora de cidade'), melhor.res.custo,
+                    npas > 0 and (', ' .. npas .. ' passagem(ns)') or ''), '#80ff80')
+                -- !cube: caminho do templo da cidade ate o NPC
+                local cid
+                for _, c in ipairs(BRTCB_DADOS.cidades) do if c.nome == melhor.r.cidade then cid = c end end
+                if P.cube and cid then
+                    CAMINHO.buscar({x = cid.x, y = cid.y, z = cid.z}, CAMINHO.pertoDe(melhor.r), function(rc)
+                        if meu ~= idCalculo or not P.calc then return end
+                        if rc then P.calc.doTemplo = pontosDoCaminho(rc, 10) end
+                        atualizarConferencia()
+                    end)
+                end
+                redesenhar()
+                atualizarConferencia()
+            end)
+            return
+        end
+        textoRefil(string.format(('Calculando caminho ate %s (%d de %d)...'), r.npc, i, #candidatos), '#ffd060')
+        CAMINHO.buscar(origem, CAMINHO.pertoDe(r), function(res)
+            if meu ~= idCalculo then return end
+            if res and (not melhor or res.custo < melhor.res.custo) then melhor = {res = res, r = r} end
+            proximo()
+        end)
+    end
+    proximo()
+end
+
+---------------------------------------------------------------- vBot
+local function linhasWaypoint(L, w, mws)
+    local function add(a, v) L[#L + 1] = a .. ':' .. v end
+    local pos = w.x .. ',' .. w.y .. ',' .. w.z
+    local acao = w.acao
+    if acao == 'escada' or acao == 'bueiro' then
+        add('use', pos)
+    elseif acao == 'corda' then
+        add('usewith', CORDA .. ',' .. pos)
+    elseif acao == 'pa' then
+        add('usewith', PA .. ',' .. pos)
+    elseif acao == 'porta' then
+        add('OpenDoors', pos)
+        add('goto', pos .. ',0')
+    elseif acao and acao:sub(1, 6) == 'falar:' then
+        add('goto', pos .. (w.exato and ',0' or ''))
+        add('say', acao:sub(7))
+    else
+        add('goto', pos .. (w.exato and ',0' or ''))
+    end
+    for _, m in ipairs(mws or {}) do add('usewith', MW_RUNA .. ',' .. m.x .. ',' .. m.y .. ',' .. m.z) end
+end
+
+function gerarScript(proj)
+    proj = proj or P
+    local L = {}
+    local function add(a, v) L[#L + 1] = a .. ':' .. v end
+    -- magic walls: entram depois do waypoint mais perto (mesmo andar, ate 7 sqm)
+    local mwPorWp = {}
+    for _, m in ipairs(proj.mw) do
+        local melhor, md
+        for i, w in ipairs(proj.wps) do
+            if w.z == m.z then
+                local d = dist(w, m)
+                if d <= 7 and (not md or d < md) then melhor, md = i, d end
+            end
+        end
+        if melhor then mwPorWp[melhor] = mwPorWp[melhor] or {} table.insert(mwPorWp[melhor], m) end
+    end
+    add('label', 'BRT_hunt')
+    local n = #proj.wps
+    for k = 0, n - 1 do
+        local i = (proj.inicio - 1 + k) % n + 1
+        linhasWaypoint(L, proj.wps[i], mwPorWp[i])
+    end
+    local c = proj.calc
+    if c and c.ida and #c.ida > 0 then
+        add('supplyCheck', 'BRT_hunt')
+        add('label', 'BRT_refil')
+        local cid
+        for _, x in ipairs(BRTCB_DADOS.cidades) do if x.nome == c.cidade then cid = x end end
+        if proj.cube and cid and c.doTemplo then
+            add('say', '!cube ' .. cid.nome)
+            add('delay', '4000')
+            for _, w in ipairs(c.doTemplo) do linhasWaypoint(L, w) end
+        else
+            for _, w in ipairs(c.ida) do linhasWaypoint(L, w) end
+        end
+        if proj.vender == 'book' then add('use', LOOT_BOOK) add('delay', '1500') end
+        if c.npc then add('BuySupplies', c.npc.nome) end
+        for _, w in ipairs(c.volta or {}) do linhasWaypoint(L, w) end
+        if proj.vender == 'book' then add('use', LOOT_BOOK) add('delay', '1000') end
+        add('gotolabel', 'BRT_hunt')
+    else
+        add('gotolabel', 'BRT_hunt')
+    end
+    return L
+end
+
+local function salvarProjeto(nome)
+    if not g_resources.directoryExists(PASTA) then pcall(g_resources.makeDir, PASTA) end
+    P.nome = nome
+    -- o refil calculado nao vai para o arquivo (e calculado de novo ao abrir)
+    local copiaP = {}
+    for k, v in pairs(P) do if k ~= 'calc' then copiaP[k] = v end end
+    local okJ, texto = pcall(json.encode, copiaP)
+    local ok = okJ and pcall(g_resources.writeFileContents, PASTA .. '/' .. nome .. '.json', texto)
+    if not ok then g_logger.warning('[brt_cavebot] nao consegui salvar o projeto ' .. nome .. ': ' .. tostring(texto)) end
+    return ok
+end
+
+local function salvarECarregar()
+    local nome = nomeLimpo(janela.nome:getText())
+    if nome == '' then msg(tr('Digite o nome do cavebot.')) return end
+    if #P.wps < 2 then msg(tr('Gere os waypoints da hunt primeiro.')) return end
+    local bot = pastaBot()
+    if not bot then msg(tr('Nao achei a pasta do vBot. Abra o bot uma vez e tente de novo.')) return end
+    local dir = '/bot/' .. bot .. '/cavebot_configs'
+    local arq = dir .. '/' .. nome .. '.cfg'
+    local L = gerarScript()
+    -- o arquivo antigo vai para backup; as configuracoes do CaveBot e dos supplies dele sao mantidas
+    if g_resources.fileExists(arq) then
+        local antigo = g_resources.readFileContents(arq) or ''
+        pcall(g_resources.writeFileContents, dir .. '/' .. nome .. '_backup.cfg', antigo)
+        for linhaAnt in antigo:gmatch('[^\r\n]+') do
+            if linhaAnt:sub(1, 7) == 'config:' or linhaAnt:sub(1, 11) == 'extensions:' then L[#L + 1] = linhaAnt end
+        end
+    end
+    local ok = pcall(g_resources.writeFileContents, arq, table.concat(L, '\n') .. '\n')
+    if not ok then msg(tr('Nao consegui gravar o arquivo do CaveBot.')) return end
+    if not salvarProjeto(nome) then msg(tr('O cavebot foi gravado no vBot, mas o projeto do editor nao foi salvo.')) end
+    -- recarrega o bot para o arquivo aparecer e escolhe este cavebot na aba Cave
+    local trocou = false
+    local bp = modules.game_bot
+    pcall(function()
+        local atual = bp.contentsPanel.config:getCurrentOption().text
+        if atual ~= bot then bp.contentsPanel.config:setCurrentOption(bot) trocou = true else bp.refresh() end
+    end)
+    scheduleEvent(function()
+        local escolhido = false
+        pcall(function()
+            local function acha(w, d)
+                for _, c in ipairs(w:getChildren()) do
+                    if c:getClassName() == 'UIComboBox' and c:isOption(nome) then return c end
+                    if d < 10 then local r = acha(c, d + 1) if r then return r end end
+                end
+            end
+            for _, tab in ipairs(bp.contentsPanel.botTabs.tabs or {}) do
+                local combo = tab.tabPanel and acha(tab.tabPanel, 0)
+                if combo then combo:setCurrentOption(nome) escolhido = true break end
+            end
+        end)
+        if janela and not escolhido then
+            msg(string.format(('Salvo: %s no %s. Ligue o bot (botao Off/On) e escolha "%s" na aba Cave.'), nome, bot, nome))
+        end
+    end, 500)
+    msg(string.format(('Salvo: %s (%d linhas) no %s. No bot, ligue o CaveBot e confira os Supplies.'), nome, #L, bot)
+        .. (trocou and (' O bot trocou para o ' .. bot .. '.') or ''))
+    atualizarConferencia()
+end
+
+local function carregarProjeto(nome)
+    local arq = PASTA .. '/' .. nome .. '.json'
+    if not g_resources.fileExists(arq) then return false end
+    local ok, dados = pcall(function() return json.decode(g_resources.readFileContents(arq)) end)
+    if not ok or type(dados) ~= 'table' or type(dados.tracos) ~= 'table' or type(dados.wps) ~= 'table' then
+        msg(tr('Arquivo do cavebot invalido.'))
+        return false
+    end
+    local np = novoProjeto()
+    for k, v in pairs(dados) do np[k] = v end
+    -- confere os tipos para um arquivo editado a mao nao quebrar o editor
+    local function pos(p) return type(p) == 'table' and tonumber(p.x) and tonumber(p.y) and tonumber(p.z) end
+    for _, t in ipairs(TRECHOS) do
+        local limpos = {}
+        for _, tr_ in ipairs(type(np.tracos[t]) == 'table' and np.tracos[t] or {}) do
+            local l = {}
+            for _, p in ipairs(type(tr_) == 'table' and tr_ or {}) do if pos(p) then l[#l + 1] = {x = p.x, y = p.y, z = p.z} end end
+            if #l > 0 then limpos[#limpos + 1] = l end
+        end
+        np.tracos[t] = limpos
+    end
+    local wps = {}
+    for _, w in ipairs(np.wps) do
+        if pos(w) then wps[#wps + 1] = {x = w.x, y = w.y, z = w.z, exato = w.exato == true,
+            acao = (type(w.acao) == 'string') and w.acao:sub(1, 70) or nil} end
+    end
+    np.wps = wps
+    local mw = {}
+    for _, m in ipairs(type(np.mw) == 'table' and np.mw or {}) do if pos(m) then mw[#mw + 1] = {x = m.x, y = m.y, z = m.z} end end
+    np.mw = mw
+    np.inicio = math.max(1, math.min(#wps, tonumber(np.inicio) or 1))
+    np.calc = nil
+    P = np
+    desfazerPilha = {}
+    janela.nome:setText(nome)
+    janela.cartaoHunt:recursiveGetChildById('espacamento'):setText(tostring(P.espaco or 5))
+    janela.cartaoOpcoes:recursiveGetChildById('cube'):setChecked(P.cube == true)
+    janela.cartaoOpcoes:recursiveGetChildById('vender'):setCurrentOptionByData(P.vender == 'nao' and 'nao' or 'book')
+    local sel = P.refil
+    janela.cartaoRefil.refil:setCurrentOptionByData(sel)
+    validarWaypoints()
+    local alvo = P.wps[P.inicio] or (P.tracos.hunt[1] and P.tracos.hunt[1][1])
+    if alvo then mapa:setCameraPosition(alvo) end
+    redesenhar()
+    calcularRefil()
+    msg(string.format(('Aberto: %s.'), nome))
+    return true
+end
+
+local function listarSalvos()
+    local r = {}
+    if g_resources.directoryExists(PASTA) then
+        for _, f in ipairs(g_resources.listDirectoryFiles(PASTA, false, false)) do
+            local n = f:match('^(.+)%.json$')
+            if n then r[#r + 1] = n end
+        end
+    end
+    table.sort(r)
+    return r
+end
+
+local function janelaAbrir()
+    local w = g_ui.createWidget('CbAbrirJanela', rootWidget)
+    for _, n in ipairs(listarSalvos()) do
+        local it = g_ui.createWidget('CbAbrirItem', w.lista)
+        it:setText(n)
+        it.nome = n
+        it.onDoubleClick = function() carregarProjeto(n) w:destroy() end
+    end
+    if w.lista:getChildCount() == 0 then
+        local it = g_ui.createWidget('CbAbrirItem', w.lista)
+        it:setText(tr('(nenhum cavebot salvo aqui ainda)'))
+        it:setFocusable(false)
+    end
+    w.abrirBtn.onClick = function()
+        local f = w.lista:getFocusedChild()
+        if f and f.nome then carregarProjeto(f.nome) end
+        w:destroy()
+    end
+    w:raise()
+    w:focus()
+end
+
+---------------------------------------------------------------- interface
+local function atualizarBotoes()
+    if not janela then return end
+    local f = janela.ferramentas
+    f.riscando:setText(tr('Riscando') .. ': ' .. NOME_TRECHO[trecho])
+    f.riscando:setColor(COR[trecho == 'hunt' and 'risco' or trecho])
+    f.modo:setText(tr('Modo') .. ': ' .. modo)
+    f.escadas:setOn(mostrarEscadas)
+    f.escadas:setColor(mostrarEscadas and '#ffffff' or '#888888')
+    f.legenda:setColor(mostrarLegenda and '#ffffff' or '#888888')
+    janela.moldura.legendaPainel:setVisible(mostrarLegenda)
+    local mwb = janela.cartaoHunt:recursiveGetChildById('magicWall')
+    mwb:setColor(modoMW and COR.mw or '#ffffff')
+    mwb:setText(modoMW and tr('Magic Wall: ligado') or tr('Magic Wall (clique)'))
+    local ajuda
+    if modoMW then
+        ajuda = tr('Clique no mapa para marcar/desmarcar Magic Wall | clique de novo no botao para sair')
+    elseif modo == 'riscar' then
+        ajuda = tr('Esquerdo = riscar | direito no ponto = menu, segurar = arrastar | roda = zoom, Ctrl+roda = andar')
+    elseif modo == 'apagar' then
+        ajuda = tr('Esquerdo = apagar onde passar | roda = zoom, Ctrl+roda = andar')
+    else
+        ajuda = tr('Arraste o mapa | direito no ponto = menu | roda = zoom, Ctrl+roda = andar')
+    end
+    janela.ajuda:setText(ajuda)
+end
+
+local function montarLegenda()
+    local lp = janela.moldura.legendaPainel
+    lp:destroyChildren()
+    for _, l in ipairs(LEGENDA) do
+        local w = g_ui.createWidget('CbLegendaLinha', lp)
+        w:setText(l[2])
+        if l[1] == 'usar' then
+            w.cor:setBackgroundColor('#00e5ff')
+            w.cor:setBorderWidth(1)
+            w.cor:setBorderColor('#ffffff')
+        else
+            w.cor:setBackgroundColor(COR[l[1]])
+        end
+    end
+end
+
+local function configurarMapa()
+    mapa.autowalk = false
+    mapa:setZoom(1)
+    mapa.onMousePress = function(self, pos, button)
+        local tp = self:getTilePosition(pos)
+        if button == MouseLeftButton then
+            if not tp then return true end
+            if modoMW then alternarMW(tp) return true end
+            if modo == 'riscar' then
+                guardarDesfazer()
+                riscando = true
+                table.insert(P.tracos[trecho], {})
+                if trecho == 'hunt' and #P.wps > 0 then P.wps = {} P.calc = nil end
+                adicionarPonto(tp)
+                pedirRedesenho()
+                return true
+            elseif modo == 'apagar' then
+                guardarDesfazer()
+                apagando = true
+                apagarEm(tp)
+                return true
+            end
+            return UIMinimap.onMousePress(self, pos, button)
+        elseif button == MouseRightButton then
+            local i = tp and waypointPerto(tp)
+            if i then
+                arrastando = {i = i, moveu = false, inicio = pos}
+            end
+            return true
+        end
+        return true
+    end
+    mapa.onMouseMove = function(self, pos, offset)
+        local tp = self:getTilePosition(pos)
+        if tp then janela.moldura.coordenada:setText(string.format('%d, %d, %d', tp.x, tp.y, tp.z)) end
+        if riscando and tp then adicionarPonto(tp) pedirRedesenho() return true end
+        if apagando and tp then apagarEm(tp) return true end
+        if arrastando and tp then
+            local w = P.wps[arrastando.i]
+            if w and (w.x ~= tp.x or w.y ~= tp.y) then
+                if not arrastando.moveu then guardarDesfazer() end
+                arrastando.moveu = true
+                w.x, w.y = tp.x, tp.y
+                pedirRedesenho()
+            end
+            return true
+        end
+        return false
+    end
+    mapa.onMouseRelease = function(self, pos, button)
+        if riscando then
+            riscando = false
+            local lista = P.tracos[trecho]
+            if lista[#lista] and #lista[#lista] == 0 then table.remove(lista) end
+            if trecho ~= 'hunt' and P.refil == 'manual' then calcularRefil() end
+            pedirRedesenho()
+            atualizarConferencia()
+            return true
+        end
+        if apagando then
+            apagando = false
+            validarWaypoints()
+            atualizarConferencia()
+            return true
+        end
+        if arrastando then
+            local a = arrastando
+            arrastando = nil
+            if a.moveu then
+                validarWaypoints()
+                redesenhar()
+                if a.i == P.inicio then calcularRefil() end
+                atualizarConferencia()
+            else
+                menuWaypoint(a.i, pos)
+            end
+            return true
+        end
+        return true -- nunca anda com o personagem ao clicar neste mapa
+    end
+    mapa.onDragEnter = function(self, pos)
+        if modo ~= 'mover' or modoMW then return false end
+        return UIMinimap.onDragEnter(self, pos)
+    end
+    mapa.onCameraPositionChange = function(self, novo, antigo)
+        if not zDesenhado or novo.z ~= zDesenhado then
+            redesenhar()
+        elseif mostrarEscadas then
+            if eventoEscadas then removeEvent(eventoEscadas) end
+            eventoEscadas = scheduleEvent(function() eventoEscadas = nil redesenhar() end, 250)
+        end
+    end
+    mapa.onZoomChange = function(self, zoom)
+        UIMinimap.onZoomChange(self, zoom)
+        pedirRedesenho()
+    end
+end
+
+local function criarJanela()
+    janela = g_ui.createWidget('CbJanela', rootWidget)
+    janela:hide()
+    -- atalhos para os widgets que ficam dentro do painel rolavel
+    for _, id in ipairs({'cartaoHunt', 'cartaoRefil', 'cartaoOpcoes', 'cartaoConferencia', 'rodape'}) do
+        janela[id] = janela:recursiveGetChildById(id)
+    end
+    janela.cartaoRefil.refil = janela.cartaoRefil:getChildById('refil')
+    janela.cartaoRefil.textoRefil = janela.cartaoRefil:getChildById('textoRefil')
+    janela.cartaoConferencia.conferencia = janela.cartaoConferencia:getChildById('conferencia')
+    janela.cartaoConferencia.salvar = janela.cartaoConferencia:getChildById('salvar')
+    mapa = janela.moldura.mapa
+    P = P or novoProjeto()
+    local f = janela.ferramentas
+    f.riscando.onClick = function()
+        for i, t in ipairs(TRECHOS) do if t == trecho then trecho = TRECHOS[i % #TRECHOS + 1] break end end
+        if trecho ~= 'hunt' and P.refil ~= 'manual' then
+            msg(tr('Para usar a IDA/VOLTA desenhada, escolha "Desenhar IDA e VOLTA (manual)" no cartao Refil.'))
+        end
+        atualizarBotoes()
+    end
+    f.modo.onClick = function()
+        for i, m in ipairs(MODOS) do if m == modo then modo = MODOS[i % #MODOS + 1] break end end
+        modoMW = false
+        atualizarBotoes()
+    end
+    f.desfazer.onClick = function()
+        local ult = table.remove(desfazerPilha)
+        if not ult then msg(tr('Nada para desfazer.')) return end
+        local ok, d = pcall(json.decode, ult)
+        if ok and type(d) == 'table' then
+            P = d
+            P.calc = nil
+            validarWaypoints()
+            redesenhar()
+            calcularRefil()
+        end
+    end
+    f.emMim.onClick = function()
+        local pl = g_game.getLocalPlayer()
+        if pl then mapa:setCameraPosition(pl:getPosition()) redesenhar() end
+    end
+    f.escadas.onClick = function() mostrarEscadas = not mostrarEscadas atualizarBotoes() redesenhar() end
+    f.legenda.onClick = function() mostrarLegenda = not mostrarLegenda atualizarBotoes() end
+    f.subir.onClick = function() mapa:floorUp(1) end
+    f.descer.onClick = function() mapa:floorDown(1) end
+    janela.abrir.onClick = janelaAbrir
+    janela.novo.onClick = function()
+        guardarDesfazer()
+        local esp = P.espaco
+        P = novoProjeto()
+        P.espaco = esp
+        janela.nome:setText('')
+        calcularRefil()
+        redesenhar()
+        atualizarConferencia()
+    end
+    janela.fechar.onClick = fechar
+    janela.nome.onTextChange = function() atualizarConferencia() end
+
+    local ch = janela.cartaoHunt
+    ch:recursiveGetChildById('espacamento'):setText(tostring(P.espaco))
+    ch:recursiveGetChildById('gerar').onClick = gerarWaypoints
+    ch:recursiveGetChildById('magicWall').onClick = function() modoMW = not modoMW atualizarBotoes() end
+    ch:recursiveGetChildById('limpar').onClick = function()
+        guardarDesfazer()
+        P.tracos = {hunt = {}, ida = {}, volta = {}}
+        P.wps, P.mw, P.inicio = {}, {}, 1
+        calcularRefil()
+        redesenhar()
+        atualizarConferencia()
+    end
+
+    opcoesRefil()
+    janela.cartaoRefil.refil.onOptionChange = function(_, _, data)
+        P.refil = data
+        calcularRefil()
+    end
+    local vender = janela.cartaoOpcoes:recursiveGetChildById('vender')
+    vender:addOption(tr('Loot seller book'), 'book')
+    vender:addOption(tr('Nao vender'), 'nao')
+    vender.onOptionChange = function(_, _, data) P.vender = data atualizarConferencia() end
+    local cube = janela.cartaoOpcoes:recursiveGetChildById('cube')
+    cube.onCheckChange = function(_, v)
+        P.cube = v
+        if v and P.calc and P.calc.npc and not P.calc.doTemplo then calcularRefil() end
+        atualizarConferencia()
+    end
+    janela.cartaoConferencia.salvar.onClick = salvarECarregar
+    janela.rodape:setText(tr('Risque a hunt no mapa (botao esquerdo) e clique em Gerar waypoints, ou digite o nome de um cavebot e clique em Abrir.'))
+    montarLegenda()
+    configurarMapa()
+    atualizarBotoes()
+    textoRefil(tr('Gere os waypoints da hunt para calcular o refil.'))
+    atualizarConferencia()
+end
+
+local function tamanhoJanela()
+    local r = rootWidget:getSize()
+    janela:setSize({width = math.max(900, math.min(1500, r.width - 40)), height = math.max(600, math.min(1000, r.height - 40))})
+end
+
+function abrir()
+    if not g_game.isOnline() then return end
+    if not janela then criarJanela() end
+    CAMINHO.carregar()
+    tamanhoJanela()
+    janela:show()
+    janela:raise()
+    janela:focus()
+    if not zDesenhado then
+        local pl = g_game.getLocalPlayer()
+        if pl then mapa:setCameraPosition(pl:getPosition()) end
+    end
+    redesenhar()
+    if botao then botao:setOn(true) end
+end
+
+function fechar()
+    if janela then janela:hide() end
+    CAMINHO.cancelar()
+    riscando, apagando, arrastando = nil, nil, nil
+    if botao then botao:setOn(false) end
+end
+
+function alternar()
+    if janela and janela:isVisible() then fechar() else abrir() end
+end
+
+local function destruirJanela()
+    CAMINHO.cancelar()
+    if eventoRedesenho then removeEvent(eventoRedesenho) eventoRedesenho = nil end
+    if eventoEscadas then removeEvent(eventoEscadas) eventoEscadas = nil end
+    limparMarcas()
+    if janela then janela:destroy() end
+    janela, mapa, zDesenhado = nil, nil, nil
+    riscando, apagando, arrastando, calculando = nil, nil, nil, false
+end
+
+local function aoSair()
+    destruirJanela()
+end
+
+function init()
+    g_ui.importStyle('brt_cavebot')
+    connect(g_game, {onGameEnd = aoSair})
+    g_keyboard.bindKeyDown('Ctrl+Alt+C', alternar)
+    if modules.client_topmenu and modules.client_topmenu.addRightGameToggleButton then
+        botao = modules.client_topmenu.addRightGameToggleButton('brtCavebotBotao', tr('Cavebot no mapa (Ctrl+Alt+C)'),
+            '/images/topbuttons/minimap', alternar)
+    end
+end
+
+function terminate()
+    g_keyboard.unbindKeyDown('Ctrl+Alt+C', alternar)
+    disconnect(g_game, {onGameEnd = aoSair})
+    destruirJanela()
+    if botao then botao:destroy() botao = nil end
+    P = nil
+end
+
+-- usado pelos testes automaticos
+function _teste()
+    return {P = function() return P end, setP = function(x) P = x end, janela = function() return janela end,
+        gerar = gerarWaypoints, refil = calcularRefil, salvar = salvarECarregar, carregar = carregarProjeto,
+        script = gerarScript, marcas = function() return #marcas end, trecho = function(t) trecho = t end,
+        modo = function(m) modo = m end, add = adicionarPonto, redesenhar = redesenhar, conferir = atualizarConferencia,
+        calculando = function() return calculando end, mw = alternarMW, apagar = apagarEm}
+end

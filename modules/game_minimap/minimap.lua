@@ -3,6 +3,7 @@ local iconTopMenu = nil
 local minimapWidget = nil -- bot fix
 local otmm = true
 local BRTIBIA_MINIMAP = '/data/minimap/brtibia.otmm'
+local brtibiaMapaCompleto = false
 local oldPos = nil
 local fullscreenWidget
 local virtualFloor = 7
@@ -134,15 +135,16 @@ function mapController:onGameStart()
         loadFnc = g_map.loadOtcm
     end
 
-    if g_resources.fileExists(minimapFile) then
-        loadFnc(minimapFile)
-    end
-
-    -- BRTibia: mapa completo do servidor (gerado do MapOut.otbm). Carregado por cima do
-    -- minimapa do jogador, para quem ja jogava tambem receber o mapa inteiro. As marcacoes
-    -- (bandeiras) ficam em outro arquivo e nao sao afetadas.
-    if otmm and g_resources.fileExists(BRTIBIA_MINIMAP) then
+    -- BRTibia: mapa completo do servidor (gerado do MapOut.otbm). Ele ja tem tudo o que o jogador
+    -- poderia explorar, entao o minimapa do jogador nao e carregado nem gravado: antes o cliente
+    -- regravava ~110 MB de minimapa comprimido a cada logout (travada ao sair/trocar de personagem)
+    -- e carregava dois arquivos no login. As marcacoes (bandeiras) ficam nas configuracoes e nao
+    -- sao afetadas.
+    brtibiaMapaCompleto = otmm and g_resources.fileExists(BRTIBIA_MINIMAP)
+    if brtibiaMapaCompleto then
         g_minimap.loadOtmm(BRTIBIA_MINIMAP)
+    elseif g_resources.fileExists(minimapFile) then
+        loadFnc(minimapFile)
     end
 
     local minimap = currentMinimap()
@@ -152,8 +154,10 @@ function mapController:onGameStart()
 end
 
 function mapController:onGameEnd()
-    -- Save Map
-    if otmm then
+    -- Save Map (com o mapa completo do BRTibia nao precisa: ver onGameStart)
+    if brtibiaMapaCompleto then
+        -- nada a gravar
+    elseif otmm then
         g_minimap.saveOtmm('/minimap.otmm')
     else
         g_map.saveOtcm('/minimap_' .. g_game.getClientVersion() .. '.otcm')

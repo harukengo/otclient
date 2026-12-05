@@ -1,0 +1,10 @@
+Module
+  name: brt_desempenho
+  description: BRTibia - perfil de desempenho maximo (uso pessoal)
+  author: BRTibia
+  autoload: true
+  autoload-priority: 9000
+  sandboxed: true
+  scripts: [ brt_desempenho ]
+  @onLoad: init()
+  @onUnload: terminate()

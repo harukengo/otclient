@@ -1,0 +1,10 @@
+Module
+  name: brt_vbot
+  description: BRTibia - janela grande para as configuracoes do vBot
+  author: BRTibia
+  autoload: true
+  autoload-priority: 9003
+  sandboxed: true
+  scripts: [ brt_vbot ]
+  @onLoad: init()
+  @onUnload: terminate()

@@ -1,0 +1,10 @@
+Module
+  name: brt_cavebot
+  description: BRTibia - editor de cavebot com mapa de riscar (gera o script do CaveBot do vBot)
+  author: BRTibia
+  autoload: true
+  autoload-priority: 9002
+  sandboxed: true
+  scripts: [ dados, caminho, brt_cavebot ]
+  @onLoad: init()
+  @onUnload: terminate()
