@@ -92,21 +92,33 @@ local function pastaBot()
 end
 
 ---------------------------------------------------------------- desenho
+-- as marcas sao reaproveitadas entre um desenho e outro (criar e destruir ~2600 widgets a cada
+-- movimento do mouse travava o cliente); "usadas" diz quantas estao em uso no desenho atual
+local usadas = 0
+
 local function limparMarcas()
+    if mapa and not mapa:isDestroyed() and mapa:getLayout() then mapa:getLayout():disableUpdates() end
     for _, w in ipairs(marcas) do if not w:isDestroyed() then w:destroy() end end
+    if mapa and not mapa:isDestroyed() and mapa:getLayout() then mapa:getLayout():enableUpdates() end
     marcas = {}
+    usadas = 0
 end
 
 local function marca(pos, cor, tam, borda, texto, dica)
-    if #marcas >= MAX_MARCAS then return nil end
-    local w = g_ui.createWidget(texto and 'CbRotulo' or 'CbMarca', mapa)
+    if usadas >= MAX_MARCAS then return nil end
+    usadas = usadas + 1
+    local w = marcas[usadas]
+    if not w or w:isDestroyed() then
+        w = g_ui.createWidget('CbMarca', mapa)
+        marcas[usadas] = w
+    end
     w:setSize({width = tam, height = tam})
     w:setBackgroundColor(cor)
-    if borda then w:setBorderWidth(1) w:setBorderColor(borda) end
-    if texto then w:setText(texto) end
-    if dica then w:setTooltip(dica) w:setPhantom(false) end
+    w:setBorderWidth(borda and 1 or 0)
+    if borda then w:setBorderColor(borda) end
+    if dica then w:setTooltip(dica) w:setPhantom(false) else w:removeTooltip() w:setPhantom(true) end
     mapa:centerInPosition(w, pos)
-    marcas[#marcas + 1] = w
+    if not w:isVisible() then w:show() end
     return w
 end
 
@@ -157,10 +169,26 @@ local function desenharEscadas(z)
     end
 end
 
+local desenharTudo
+
 local function redesenhar()
     if not mapa then return end
     eventoRedesenho = nil
-    limparMarcas()
+    -- cada marca nova recalcularia o layout inteiro do mapa (custo quadratico): pausa e
+    -- recalcula uma vez so no fim
+    local layout = mapa:getLayout()
+    if layout then layout:disableUpdates() end
+    usadas = 0
+    local ok, err = pcall(desenharTudo)
+    for i = usadas + 1, #marcas do
+        local w = marcas[i]
+        if not w:isDestroyed() and w:isVisible() then w:hide() end
+    end
+    if layout then layout:enableUpdates() layout:update() end
+    if not ok then g_logger.warning('[brt_cavebot] desenho: ' .. tostring(err)) end
+end
+
+desenharTudo = function()
     local z = mapa:getCameraPosition().z
     zDesenhado = z
     local passo = passoPeloZoom()
@@ -804,8 +832,9 @@ local function carregarProjeto(nome)
     end
     local wps = {}
     for _, w in ipairs(np.wps) do
-        if pos(w) then wps[#wps + 1] = {x = w.x, y = w.y, z = w.z, exato = w.exato == true,
-            acao = (type(w.acao) == 'string') and w.acao:sub(1, 70) or nil} end
+        if pos(w) then wps[#wps + 1] = {x = w.x, y = w.y, z = w.z, exato = w.exato == true, teleporte = w.teleporte == true or nil,
+            -- uma quebra de linha aqui viraria outra linha (outra acao) no arquivo do vBot
+            acao = (type(w.acao) == 'string') and w.acao:gsub('[%c]', ' '):sub(1, 70) or nil} end
     end
     np.wps = wps
     local mw = {}
@@ -884,14 +913,15 @@ local function atualizarBotoes()
     if modoMW then
         ajuda = tr('Clique no mapa para marcar/desmarcar Magic Wall | clique de novo no botao para sair')
     elseif modo == 'riscar' then
-        ajuda = autoAndar and tr('Esquerdo = riscar (passe pela escada que o andar troca sozinho) | direito no ponto = menu | roda = zoom')
-            or tr('Esquerdo = riscar | direito no ponto = menu, segurar = arrastar | roda = zoom, Ctrl+roda = andar')
+        ajuda = autoAndar and tr('Esquerdo = riscar (a escada troca o andar) | direito no ponto = menu | roda = zoom')
+            or tr('Esquerdo = riscar | direito no ponto = menu/arrastar | roda = zoom, Ctrl+roda = andar')
     elseif modo == 'apagar' then
         ajuda = tr('Esquerdo = apagar onde passar | roda = zoom, Ctrl+roda = andar')
     else
         ajuda = tr('Arraste o mapa | direito no ponto = menu | roda = zoom, Ctrl+roda = andar')
     end
     janela.ajuda:setText(ajuda)
+    janela.ajuda:setTooltip(ajuda)
 end
 
 local function montarLegenda()
@@ -1023,6 +1053,8 @@ local function criarJanela()
     mapa = janela.moldura.mapa
     P = P or novoProjeto()
     local f = janela.ferramentas
+    -- botoes da segunda linha da barra ficam acessiveis pelo mesmo nome
+    for _, id in ipairs({'escadas', 'legenda', 'subir', 'andar', 'descer'}) do f[id] = janela:recursiveGetChildById(id) end
     f.riscando.onClick = function()
         for i, t in ipairs(TRECHOS) do if t == trecho then trecho = TRECHOS[i % #TRECHOS + 1] break end end
         if trecho ~= 'hunt' and P.refil ~= 'manual' then
@@ -1036,6 +1068,7 @@ local function criarJanela()
         atualizarBotoes()
     end
     f.desfazer.onClick = function()
+        if riscando or apagando or arrastando then return end
         local ult = table.remove(desfazerPilha)
         if not ult then msg(tr('Nada para desfazer.')) return end
         local ok, d = pcall(json.decode, ult)
@@ -1072,6 +1105,9 @@ local function criarJanela()
         atualizarConferencia()
     end
     janela.fechar.onClick = fechar
+    -- Ctrl+Z desfaz (so com a janela do editor em foco)
+    g_keyboard.bindKeyDown('Ctrl+Z', function() if janela and janela:isVisible() then f.desfazer.onClick() end end, janela)
+    g_keyboard.bindKeyDown('Escape', function() if janela and janela:isVisible() then fechar() end end, janela)
     janela.nome.onTextChange = function() atualizarConferencia() end
 
     local ch = janela.cartaoHunt
@@ -1180,7 +1216,7 @@ end
 function _teste()
     return {P = function() return P end, setP = function(x) P = x end, janela = function() return janela end,
         gerar = gerarWaypoints, refil = calcularRefil, salvar = salvarECarregar, carregar = carregarProjeto,
-        script = gerarScript, marcas = function() return #marcas end, trecho = function(t) trecho = t end,
+        script = gerarScript, marcas = function() return usadas end, trecho = function(t) trecho = t end,
         modo = function(m) modo = m end, add = adicionarPonto, redesenhar = redesenhar, conferir = atualizarConferencia,
         calculando = function() return calculando end, mw = alternarMW, apagar = apagarEm}
 end

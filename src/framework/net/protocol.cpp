@@ -233,6 +233,9 @@ void Protocol::internalRecvData(const uint8_t* buffer, const uint16_t size)
         return;
     }
 
+    // BRTibia: pacote curto/malformado faz os getU16/getU32 abaixo lancarem excecao. Aqui ninguem a
+    // tratava (sobe pelo poll() da rede) e o cliente fechava; agora so encerra a conexao.
+    try {
     m_inputMessage->fillBuffer(buffer, size);
 
     bool decompress = false;
@@ -322,6 +325,11 @@ void Protocol::internalRecvData(const uint8_t* buffer, const uint16_t size)
         m_recorder->addInputPacket(m_inputMessage);
     }
     onRecv(m_inputMessage);
+    } catch (const std::exception& e) {
+        g_logger.traceError("malformed network message: {}", e.what());
+        if (isConnected())
+            onError(std::make_error_code(std::errc::bad_message));
+    }
 }
 
 void Protocol::generateXteaKey()

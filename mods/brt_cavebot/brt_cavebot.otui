@@ -136,6 +136,24 @@ CbJanela < MainWindow
       !text: tr('Em mim')
       !tooltip: tr('Centraliza o mapa no seu personagem')
     CbBotao
+      id: autoAndar
+      !tooltip: tr('Ligado: ao passar o risco por uma escada, buraco, corda, escada de mao ou teleporte, o mapa vai sozinho para o andar de chegada e o risco continua de la')
+
+
+  // segunda linha (andar e exibicao): numa linha so os botoes passavam por cima do painel da direita
+  Panel
+    id: ferramentas2
+    height: 22
+    anchors.top: ferramentas.bottom
+    anchors.left: parent.left
+    anchors.right: painel.left
+    margin-top: 3
+    margin-right: 6
+    layout:
+      type: horizontalBox
+      spacing: 4
+
+    CbBotao
       id: escadas
       !text: tr('Escadas')
       !tooltip: tr('Mostra escadas, buracos, cordas, portas e teleportes da area visivel')
@@ -156,21 +174,17 @@ CbJanela < MainWindow
       id: descer
       !text: tr('Descer')
       !tooltip: tr('Andar de baixo (Ctrl+roda do mouse)')
-    CbBotao
-      id: autoAndar
-      !tooltip: tr('Ligado: ao passar o risco por uma escada, buraco, corda, escada de mao ou teleporte, o mapa vai sozinho para o andar de chegada e o risco continua de la')
-
   // --- mapa
   UIWidget
     id: moldura
     image-source: /images/ui/1pixel_down_frame
     image-border: 1
     background-color: #000000
-    anchors.top: ferramentas.bottom
+    anchors.top: ferramentas2.bottom
     anchors.left: parent.left
     anchors.right: painel.left
     anchors.bottom: parent.bottom
-    margin-top: 6
+    margin-top: 5
     margin-right: 6
 
     Minimap
@@ -183,7 +197,7 @@ CbJanela < MainWindow
       anchors.left: parent.left
       anchors.bottom: parent.bottom
       margin: 6
-      width: 330
+      width: 372
       background-color: #000000d0
       border-width: 1
       border-color: #555555

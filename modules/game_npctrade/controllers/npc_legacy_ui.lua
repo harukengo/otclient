@@ -41,6 +41,12 @@ local selectedItem = nil
 local cancelNextRelease = nil
 
 function controllerNpcTrader:legacy_init()
+    -- BRTibia: roda a cada login (onGameStart). Sem isto cada relogin criava outra janela de troca
+    -- escondida (~36 widgets) e ligava de novo os eventos do LocalPlayer (o mesmo evento rodava
+    -- N vezes a cada mudanca de capacidade/inventario).
+    if npcWindow or initialized then
+        self:legacy_terminate()
+    end
     npcWindow = g_ui.displayUI('/game_npctrade/templates/npctrade_legacy')
     npcWindow:setVisible(false)
 
