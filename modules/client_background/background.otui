@@ -22,15 +22,18 @@ Panel
 
   UILabel
     id: clientVersionLabel
-    background-color: #00000099
-    // BRTibia: no canto esquerdo para nao cobrir o logo do fundo
+    background-color: #081020cc
+    border-width: 1
+    border-color: #243b6388
+    // BRTibia: no canto esquerdo com respiro para nao cortar a linha inferior
     anchors.left: parent.left
     anchors.bottom: parent.bottom
-    text-align: center
+    margin-left: 8
+    margin-bottom: 10
+    text-align: left
     text-auto-resize: true
-    width: 120
-    padding: 2
-    color: #ffffff
+    padding: 4 8 4 8
+    color: #dbe6f7
     font: verdana-11px-monochrome
 
   UIParticles

@@ -7,7 +7,7 @@ MoveableTabBarButton < UIButton
   image-clip: 0 0 96 22
   image-border: 3
   image-border-bottom: 0
-  color: #7F7F7F
+  color: #a9bbd8
   anchors.top: parent.top
   anchors.left: parent.left
   margin-top: 2
@@ -18,8 +18,11 @@ MoveableTabBarButton < UIButton
     image-clip: 0 36 96 22
     color: #e8c15a
 
+  $hover !checked:
+    color: #ffffff
+
   $on !checked:
-    color: #F75F5F
+    color: #ff7b6b
 
 TabBar < UITabBar
   size: 80 21
@@ -47,7 +50,7 @@ TabBarButton < UIButton
 
   $hover !checked:
     image-clip: 0 18 98 18
-    color: #dfdfdf
+    color: #ffffff
 
   $disabled:
     image-color: #dfdfdf88
@@ -58,7 +61,7 @@ TabBarButton < UIButton
     color: #e8c15a
 
   $on !checked:
-    color: #de6f6f
+    color: #ff7b6b
 
 TabBarRounded < TabBar
 TabBarRoundedPanel < TabBarPanel

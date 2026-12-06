@@ -253,3 +253,15 @@ MiniPremiumButton < UIButton
   $pressed:
     image-clip: 0 22 26 22
 
+PrimaryButton < Button
+  height: 22
+  color: #fff6dc
+  border-width: 1
+  border-color: #d9a441
+
+  $hover !disabled:
+    color: #ffffff
+    border-color: #f5d77a
+
+  $pressed:
+    border-color: #b88428

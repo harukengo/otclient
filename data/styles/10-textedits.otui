@@ -1,94 +1,67 @@
+// BRTibia: campos de texto com fundo rebaixado azul-marinho e foco dourado
 TextEdit < UITextEdit
   font: Verdana Bold-11px
-  color: #c0c0c0
-  padding-left: 2
-  height: 16
+  color: #eef3fb
+  padding-left: 6
+  padding-right: 4
+  padding-top: 2
+  height: 20
   opacity: 1
-  image-source: /images/ui/textedit
-  image-border: 1
-  selection-background-color: #808080
+  background-color: #081020
+  border-width: 1
+  border-color: #263f6b
+  selection-color: #ffffff
+  selection-background-color: #2e558f
   cursor: none
   blink-speed: 600
+
+  $focus:
+    border-color: #e8c15a
+    background-color: #0b162b
+
   $disabled:
-    color: #27272788
+    color: #9a9a9aaa
     opacity: 0.5
 
 PasswordTextEdit < TextEdit
   text-hidden: true
   font: pVerdana Bold-11px
-  color: #c0c0c0
-  padding-top: 2
-  padding-left: 3
+  color: #eef3fb
+  padding-top: 3
+  padding-left: 6
 
 MultilineTextEdit < TextEdit
   multiline: true
 
 TextQtEdit < UITextEdit
   font: verdana-11px-antialised
-  color: #c0c0c0ff
+  color: #eef3fbff
   size: 86 22
-  text-offset: 0 4
+  text-offset: 0 3
   opacity: 1
-  padding: 4
-  background-color: #363636ff
+  padding: 4 6 4 6
+  background-color: #081020ff
+  border-width: 1
+  border-color: #263f6b
   selection-color: #ffffffff
-  selection-background-color: #808080ff
+  selection-background-color: #2e558fff
   change-cursor-image: false
 
-  UIWidget
-    image-source: /images/ui/vertical_line_dark
-    anchors.top: parent.top
-    anchors.bottom: parent.bottom
-    anchors.left: parent.left
-    margin-top: -4
-    margin-bottom: -4
-    margin-left: -4
-    phantom: true
-    width: 1
-
-  UIWidget
-    image-source: /images/ui/horizontal_line_dark
-    anchors.top: parent.top
-    anchors.left: parent.left
-    anchors.right: parent.right
-    margin-top: -4
-    margin-left: -4
-    margin-right: -4
-    phantom: true
-    height: 1
-
-  UIWidget
-    image-source: /images/ui/vertical_line_bright
-    anchors.top: parent.top
-    anchors.bottom: parent.bottom
-    anchors.right: parent.right
-    margin-top: -4
-    margin-bottom: -4
-    margin-right: -4
-    phantom: true
-    width: 1
-
-  UIWidget
-    image-source: /images/ui/horizontal_line_bright
-    anchors.bottom: parent.bottom
-    anchors.left: parent.left
-    anchors.right: parent.right
-    margin-bottom: -4
-    margin-left: -4
-    margin-right: -4
-    phantom: true
-    height: 1
+  $focus:
+    border-color: #e8c15a
+    background-color: #0b162bff
 
 HiddenTextQtEdit < TextQtEdit
   text-hidden: true
 
 HiddenTextQtToggleEdit < TextQtEdit
   text-hidden: true
+  padding-right: 22
 
   UICheckBox
     size: 19 20
     anchors.right: parent.right
-    margin-right: -2
+    margin-right: -20
     anchors.verticalCenter: parent.verticalCenter
     image-rect: 0 0 19 20
     image-source: /images/ui/hide_eye
@@ -101,19 +74,9 @@ HiddenTextQtToggleEdit < TextQtEdit
 
     $checked:
       image-clip: 0 20 19 20
-      
+
 AccTextEdit < TextEdit
   font: pVerdana Bold-11px
-  color: #c0c0c0
-  padding-left: 3
-  padding-top: 2
-  height: 16
-  opacity: 1
-  image-source: /images/ui/textedit
-  image-border: 1
-  selection-background-color: #808080
-  cursor: none
-  blink-speed: 600
-  $disabled:
-    color: #27272788
-    opacity: 0.5
+  color: #eef3fb
+  padding-left: 6
+  padding-top: 3

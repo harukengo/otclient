@@ -733,6 +733,7 @@ function CharacterList.create(characters, account, otui)
 
     if account.subStatus == SubscriptionStatus.Free then
         accountStatusLabel:setText(('%s%s'):format(tr('Free Account'), status))
+        accountStatusLabel:setColor('#cfd9ea')
         if accountStatusIcon then
             accountStatusIcon:setImageSource('/images/game/entergame/nopremium')
         end
@@ -742,6 +743,7 @@ function CharacterList.create(characters, account, otui)
         else
             accountStatusLabel:setText(('%s%s'):format(tr('Premium Account (%s days left)', account.premDays), status))
         end
+        accountStatusLabel:setColor('#e8c15a')
         if accountStatusIcon then
             accountStatusIcon:setImageSource('/images/game/entergame/premium')
         end
@@ -757,16 +759,12 @@ function CharacterList.create(characters, account, otui)
 
     CharacterList.rebuildCharactersList()
 
-    autoReconnectButton.onClick = function(widget)
-        local autoReconnect = not g_settings.getBoolean('autoReconnect', false)
-        autoReconnectButton:setOn(autoReconnect)
-        g_settings.set('autoReconnect', autoReconnect)
-        local statusText = autoReconnect and 'Auto reconnect: On' or 'Auto reconnect: off'
-        if not shouldShowAppearance() then
-            statusText = autoReconnect and 'Auto reconnect:\n On' or 'Auto reconnect:\n off'
+    if autoReconnectButton then
+        setCheckedWithoutCallback(autoReconnectButton, g_settings.getBoolean('autoReconnect', false))
+        autoReconnectButton.onCheckChange = function(widget, checked)
+            if suppressCheckCallbacks then return end
+            g_settings.set('autoReconnect', checked)
         end
-
-        autoReconnectButton:setText(statusText)
     end
 end
 
@@ -777,8 +775,8 @@ function CharacterList.rebuildCharactersList()
 
     local showAppearance = shouldShowAppearance()
     local showOutfits = showAppearance and getShowOutfits()
-    local oddRowColor = showAppearance and '#484848' or '#565656'
-    local evenRowColor = showAppearance and '#414141' or '#4f4f4f'
+    local oddRowColor = '#0c172c'
+    local evenRowColor = '#091224'
     local focused = characterList:getFocusedChild()
     local focusName = focused and focused.characterName or g_settings.get('last-used-character')
     local focusWorld = focused and focused.worldName or g_settings.get('last-used-world')
@@ -887,13 +885,8 @@ function CharacterList.show()
     updatePremiumBenefitsVisibility(G.characterAccount)
     updateSortButtons()
 
-    local autoReconnect = g_settings.getBoolean('autoReconnect', false)
-    autoReconnectButton:setOn(autoReconnect)
-    local reconnectStatus = autoReconnect and 'On' or 'Off'
-    if not shouldShowAppearance() then
-        autoReconnectButton:setText('Auto reconnect:\n ' .. reconnectStatus)
-    else
-        autoReconnectButton:setText('Auto reconnect: ' .. reconnectStatus)
+    if autoReconnectButton then
+        setCheckedWithoutCallback(autoReconnectButton, g_settings.getBoolean('autoReconnect', false))
     end
 end
 

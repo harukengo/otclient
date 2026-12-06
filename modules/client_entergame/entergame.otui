@@ -1,7 +1,6 @@
 EnterGameWindow < MainWindow
   !text: tr('Enter Game')
-  size: 236 316
-
+  size: 280 316
 
 EnterGameButton < Button
   width: 64
@@ -26,48 +25,47 @@ EnterGameWindow
   &authenticatorHeight: 44
   &stayLoggedBoxEnabled: false
   &stayLoggedBoxHeight: 24
-  size: 280 285
+  size: 300 285
   @onEnter: EnterGame.doLogin()
 
   Label
     id: emailLabel
-    !text: tr('Acc Name:') 
+    !text: tr('Acc Name:')
+    color: #cfd9ea
     anchors.left: parent.left
     anchors.top: parent.top
+    margin-top: 3
 
-    opacity: 0.8
-
-      
   Label
     id: passwordLabel
     !text: tr('Password:')
+    color: #cfd9ea
     anchors.left: emailLabel.left
     anchors.top: emailLabel.bottom
-    margin-top: 10
-    opacity: 0.8
+    margin-top: 14
 
-  HiddenTextQtToggleEdit
+  HiddenTextQtEdit
     id: accountNameTextEdit
     anchors.right: accountPasswordTextEdit.right
     anchors.verticalCenter: emailLabel.verticalCenter
     anchors.left: accountPasswordTextEdit.left
-    
-  HiddenTextQtEdit
+
+  HiddenTextQtToggleEdit
     id: accountPasswordTextEdit
     anchors.right: parent.right
     anchors.left: passwordLabel.right
     anchors.verticalCenter: passwordLabel.verticalCenter
-    margin-left: 5
+    margin-left: 8
 
   QtCheckBox
     id: rememberEmailBox
     !text: tr('Remember password')
     !tooltip: tr('Remember account and password when starts client')
+    color: #dbe6f7
     anchors.left: passwordLabel.left
     anchors.right: parent.right
     anchors.top: accountPasswordTextEdit.bottom
-    margin-top: 10
-    opacity: 0.8
+    margin-top: 12
     @onCheckChange: |
       self:getParent():getChildById('autoLoginBox'):setEnabled(self:isChecked())
       self:getParent():getChildById('rememberEmailTip'):setOn(self:isChecked())
@@ -94,16 +92,18 @@ EnterGameWindow
     anchors.left: rememberEmailBox.left
     anchors.right: parent.right
     anchors.top: rememberEmailBox.bottom
-    opacity: 0.8
+    opacity: 0.85
     margin-top: 5
     @onClick: g_platform.openUrl(Services.websites)
-    @onSetup: | 
-        if Services and Services.websites then
-            self:setVisible(true)
-        else
-            self:setVisible(false)
-            self:hide()
-        end
+    @onSetup: |
+      if Services and Services.websites then
+        self:setVisible(true)
+      else
+        self:setVisible(false)
+        self:setHeight(0)
+        self:setMarginTop(0)
+        self:hide()
+      end
 
   QtCheckBox
     id: stayLoggedBox
@@ -111,15 +111,17 @@ EnterGameWindow
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.top: prev.bottom
-    margin-top: 6
-    margin-top: -16
+    margin-top: 0
+    height: 0
     visible: false
 
     $on:
       visible: true
+      height: 14
       margin-top: 8
 
   HorizontalSeparator
+    id: separatorTop
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.top: prev.bottom
@@ -190,12 +192,13 @@ EnterGameWindow
   QtCheckBox
     id: autoLoginBox
     enabled: false
+    color: #dbe6f7
     !text: tr('Auto login')
     !tooltip: tr('Open charlist automatically when starting client')
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.top: prev.bottom
-    margin-top: 10
+    margin-top: 8
 
   QtCheckBox
     id: httpLoginBox
@@ -208,31 +211,32 @@ EnterGameWindow
     margin-top: 2
 
   HorizontalSeparator
+    id: separatorBottom
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.top: prev.bottom
-    margin-top: 6
+    margin-top: 8
 
-  QtButton
+  PrimaryButton
+    id: loginButton
     !text: tr('Login')
+    anchors.left: parent.left
     anchors.right: parent.right
-    anchors.top: prev.bottom
-    margin-top: 9
-    size: 86 20
+    anchors.bottom: parent.bottom
+    height: 24
     @onClick: EnterGame.doLogin()
 
   QtButton
     id: btnCreateNewAccount
     !text: tr('Create New Account')
     anchors.left: parent.left
-    anchors.top: prev.bottom
-    margin-top: -17
-    size: 109 20
+    anchors.bottom: parent.bottom
+    size: 115 24
     @onClick: |
       self:disable()
       createWidgetAccount()
 
-    @onSetup: | 
+    @onSetup: |
       if Services and Servers_init and table.size(Servers_init) == 1 and Services.createAccount then
         self:setVisible(true)
       else
@@ -242,8 +246,8 @@ EnterGameWindow
   Label
     id: serverInfoLabel
     font: verdana-11px-rounded
-    anchors.top: prev.top
+    anchors.bottom: loginButton.top
     anchors.left: parent.left
-    margin-top: 5
-    color: green
+    margin-bottom: 4
+    color: #70e890
     text-auto-resize: true

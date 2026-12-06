@@ -152,7 +152,7 @@ local function updateLabelText()
     else
         enterGame:setText(tr("Enter Game"))
         enterGame:getChildById('emailLabel'):setText(tr("Acc Name:"))
-        enterGame:getChildById('rememberEmailBox'):setText(tr("Remember password:"))
+        enterGame:getChildById('rememberEmailBox'):setText(tr("Remember password"))
     end
 end
 
@@ -968,15 +968,60 @@ function EnterGame.setUniqueServer(host, port, protocol, windowWidth, windowHeig
     serverListButton:setHeight(0)
     serverListButton:setWidth(0)
 
+    local separatorTop = enterGame:getChildById('separatorTop')
+    if separatorTop then
+        separatorTop:setVisible(false)
+        separatorTop:setHeight(0)
+        separatorTop:setMarginTop(0)
+    end
+    local forgotBtn = enterGame:getChildById('Forgot_password_email')
+    if forgotBtn and not forgotBtn:isVisible() then
+        forgotBtn:setHeight(0)
+        forgotBtn:setMarginTop(0)
+    end
+    for _, hid in ipairs({'serverLabel', 'serverHostTextEdit', 'clientLabel', 'clientComboBox', 'portLabel', 'serverPortTextEdit', 'httpLoginBox', 'serverListButton'}) do
+        local hw = enterGame:getChildById(hid)
+        if hw then
+            hw:setMarginTop(0)
+        end
+    end
+
     local rememberEmailBox = enterGame:getChildById('rememberEmailBox')
-    rememberEmailBox:setMarginTop(5)
+    rememberEmailBox:setMarginTop(12)
+
+    local autoLoginBox = enterGame:getChildById('autoLoginBox')
+    if autoLoginBox then
+        autoLoginBox:breakAnchors()
+        autoLoginBox:addAnchor(AnchorLeft, 'rememberEmailBox', AnchorLeft)
+        autoLoginBox:addAnchor(AnchorRight, 'parent', AnchorRight)
+        autoLoginBox:addAnchor(AnchorTop, 'rememberEmailBox', AnchorBottom)
+        autoLoginBox:setMarginTop(8)
+    end
+
+    local separatorBottom = enterGame:getChildById('separatorBottom')
+    if separatorBottom and autoLoginBox then
+        separatorBottom:breakAnchors()
+        separatorBottom:addAnchor(AnchorLeft, 'parent', AnchorLeft)
+        separatorBottom:addAnchor(AnchorRight, 'parent', AnchorRight)
+        separatorBottom:addAnchor(AnchorTop, 'autoLoginBox', AnchorBottom)
+        separatorBottom:setMarginTop(10)
+    end
+
+    local createBtn = enterGame:getChildById('btnCreateNewAccount')
+    local loginBtn = enterGame:getChildById('loginButton')
+    if createBtn and loginBtn and createBtn:isVisible() then
+        loginBtn:breakAnchors()
+        loginBtn:addAnchor(AnchorRight, 'parent', AnchorRight)
+        loginBtn:addAnchor(AnchorBottom, 'parent', AnchorBottom)
+        loginBtn:setWidth(100)
+    end
 
     if not windowWidth then
-        windowWidth = 380
+        windowWidth = 310
     end
     enterGame:setWidth(windowWidth)
     if not windowHeight then
-        windowHeight = 229
+        windowHeight = 202
     end
 
     enterGame:setHeight(windowHeight)

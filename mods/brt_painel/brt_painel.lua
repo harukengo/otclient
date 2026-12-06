@@ -50,7 +50,7 @@ local function confirmar(tituloJanela, texto, fn)
     local caixa
     local function sim() if caixa then caixa:destroy() caixa = nil end fn() end
     local function nao() if caixa then caixa:destroy() caixa = nil end end
-    caixa = displayGeneralBox(tituloJanela, texto, {{text = tr('Sim'), callback = sim}, {text = tr('Nao'), callback = nao}}, sim, nao)
+    caixa = displayGeneralBox(tituloJanela, texto, {{text = tr('Sim'), callback = sim}, {text = tr('Não'), callback = nao}}, sim, nao)
 end
 
 -- centraliza o minimapa numa posicao e marca o sqm (marca temporaria, some ao relogar)
@@ -115,17 +115,17 @@ end
 
 local function linhaBotoes(pai) return g_ui.createWidget('BrtpLinhaBotoes', pai) end
 
-local function botao(pai, t, fn, dica)
+local function botao(pai, t, fn, dica, largura)
     local b = g_ui.createWidget('BrtpBotao', pai)
     b:setText(t)
-    b:setWidth(math.max(40, b:getTextSize().width + 12))
+    b:setWidth(largura or math.max(40, b:getTextSize().width + 12))
     b.onClick = fn
     if dica then b:setTooltip(dica) end
     return b
 end
 
 ---------------------------------------------------------------- Tasks
-local NOME_TIPO = {caca = 'Caca', coleta = 'Coleta', desafio = 'Desafio'}
+local NOME_TIPO = {caca = 'Caça', coleta = 'Coleta', desafio = 'Desafio'}
 
 local function abrirLoja()
     if not dadosTasks or not dadosTasks.loja then return end
@@ -172,9 +172,9 @@ local function desenharTasks()
         texto(c, tostring(d.erro), '#ff9a6a')
         return
     end
-    local cab = texto(c, string.format('Task Points: %d\nSequencia: %d dia(s) - pontos x%s', tonumber(d.pontos) or 0, tonumber(d.seq) or 0,
+    local cab = texto(c, string.format('Task Points: %d\nSequência: %d dia(s) - pontos x%s', tonumber(d.pontos) or 0, tonumber(d.seq) or 0,
         tostring(d.mult or 1)), '#e8c15a')
-    cab:setTooltip(tr('Task Points: use na loja do Mestre das Tarefas. A sequencia de dias completos multiplica os pontos.'))
+    cab:setTooltip(tr('Task Points: use na loja do Mestre das Tarefas. A sequência de dias completos multiplica os pontos.'))
     for _, e in ipairs(d.lista or {}) do
         local w = g_ui.createWidget('BrtpTarefa', c)
         local total, atual = tonumber(e.total) or 0, tonumber(e.atual) or 0
@@ -193,14 +193,14 @@ local function desenharTasks()
         local info
         local tipoTxt = NOME_TIPO[e.tipo] or tostring(e.tipo)
         if e.feito then
-            info = tipoTxt .. ' - entregue'
+            info = 'Entregue'
         elseif atual >= total and total > 0 then
-            info = tipoTxt .. ' - PRONTA!'
+            info = 'PRONTA para entregar!'
             w:getChildById('info'):setColor('#e8c15a')
         elseif e.tipo == 'coleta' then
-            info = string.format('%s - mochila (+%d pts)', tipoTxt, tonumber(e.pontos) or 0)
+            info = string.format('Mochila (+%d pts)', tonumber(e.pontos) or 0)
         else
-            info = string.format('%s - faltam %d (+%d)', tipoTxt, math.max(total - atual, 0), tonumber(e.pontos) or 0)
+            info = string.format('Faltam %d (+%d pts)', math.max(total - atual, 0), tonumber(e.pontos) or 0)
         end
         w:getChildById('info'):setText(info)
         local cr, it = w:getChildById('criatura'), w:getChildById('item')
@@ -219,9 +219,9 @@ local function desenharTasks()
     end
     local bau
     if d.bauAberto then
-        bau = tr('Bau semanal: ja aberto nesta semana')
+        bau = tr('Baú semanal: já aberto nesta semana')
     else
-        bau = string.format('Bau semanal: %d de %d dias completos%s', tonumber(d.semana) or 0, tonumber(d.diasBau) or 5,
+        bau = string.format('Baú semanal: %d de %d dias completos%s', tonumber(d.semana) or 0, tonumber(d.diasBau) or 5,
             (tonumber(d.semana) or 0) >= (tonumber(d.diasBau) or 5) and ' - LIBERADO!' or '')
     end
     texto(c, bau, '#b8b8b8')
@@ -229,18 +229,18 @@ local function desenharTasks()
 
     local l = linhaBotoes(c)
     if d.perto then
-        botao(l, tr('Entregar'), function() enviar('entregar') end, tr('Entrega as tasks prontas'))
-        local t = botao(l, tr('Trocar'), abrirTroca, string.format('Troca uma task por %d pontos (1 por dia)', tonumber(d.trocaCusto) or 0))
+        botao(l, tr('Entregar'), function() enviar('entregar') end, tr('Entrega as tasks prontas'), 82)
+        local t = botao(l, tr('Trocar'), abrirTroca, string.format('Troca uma task por %d pontos (1 por dia)', tonumber(d.trocaCusto) or 0), 82)
         t:setEnabled(not d.trocou)
         local l2 = linhaBotoes(c)
-        botao(l2, tr('Bau semanal'), function() enviar('bau') end, tr('Abre o bau semanal'))
-        botao(l2, tr('Loja'), abrirLoja, tr('Loja de Task Points'))
+        botao(l2, tr('Baú semanal'), function() enviar('bau') end, tr('Abre o baú semanal'), 82)
+        botao(l2, tr('Loja'), abrirLoja, tr('Loja de Task Points'), 82)
     else
         botao(l, tr('Onde fica o NPC?'), function()
             mostrarNoMapa(npcPorNome(tostring(d.npc or '')), tostring(d.npc or 'NPC'))
-        end, tr('Entregar, trocar, bau e loja funcionam perto do Mestre das Tarefas'))
+        end, tr('Entregar, trocar, baú e loja funcionam perto do Mestre das Tarefas'), 168)
         local l2 = linhaBotoes(c)
-        botao(l2, tr('Atualizar'), function() enviar('tasks') end)
+        botao(l2, tr('Atualizar'), function() enviar('tasks') end, nil, 168)
     end
 end
 
@@ -264,31 +264,31 @@ local function desenharEventos()
 
     -- invasao das mumias
     local m = d.mumias or {}
-    secao(c, tr('Invasao das Mumias'))
+    secao(c, tr('Invasão das Múmias'))
     local lm
     if m.ativo then
-        lm = texto(c, string.format('ACONTECENDO AGORA! Restam %d de %d mumias. Termina as %s.', tonumber(m.restam) or 0,
+        lm = texto(c, string.format('ACONTECENDO AGORA! Restam %d de %d múmias. Termina às %s.', tonumber(m.restam) or 0,
             tonumber(m.total) or 0, tostring(m.fimTxt or '')), '#ff7b5a')
     else
-        lm = texto(c, string.format('Proxima: %s (em %s)', tostring(m.inicioTxt or '?'), duracao((tonumber(m.inicio) or 0) - agora)))
+        lm = texto(c, string.format('Próxima: %s (em %s)', tostring(m.inicioTxt or '?'), duracao((tonumber(m.inicio) or 0) - agora)))
         if (tonumber(m.inicio) or 0) > agora then lm.brtpAte = tonumber(m.inicio) end
-        lm.brtpPrefixo = string.format('Proxima: %s (em ', tostring(m.inicioTxt or '?'))
+        lm.brtpPrefixo = string.format('Próxima: %s (em ', tostring(m.inicioTxt or '?'))
     end
     lm:setTooltip(tr('Clique para ver o deserto de Willamette City no mapa'))
     local area = BRTP_MARCAS.mumias
     lm.onClick = function()
-        mostrarNoMapa({x = math.floor((area.x1 + area.x2) / 2), y = math.floor((area.y1 + area.y2) / 2), z = area.z}, tr('Invasao das Mumias'))
+        mostrarNoMapa({x = math.floor((area.x1 + area.x2) / 2), y = math.floor((area.y1 + area.y2) / 2), z = area.z}, tr('Invasão das Múmias'))
     end
     texto(c, string.format('Suas Ancient Coins: %d | Pontos no Khamun: %d', tonumber(m.moedas) or 0, tonumber(m.pontos) or 0), '#b8b8b8')
     if m.perto and (tonumber(m.moedas) or 0) > 0 then
         local l = linhaBotoes(c)
-        botao(l, tr('Trocar moedas'), function() enviar('moedas') end)
+        botao(l, tr('Trocar moedas'), function() enviar('moedas') end, nil, 168)
     end
 
     -- invasoes do dia
-    secao(c, tr('Invasoes de hoje'))
+    secao(c, tr('Invasões de hoje'))
     local raids = d.raids or {}
-    if #raids == 0 then texto(c, tr('A agenda de hoje ainda nao foi criada.'), '#8a8a8a') end
+    if #raids == 0 then texto(c, tr('A agenda de hoje ainda não foi criada.'), '#8a8a8a') end
     for _, r in ipairs(raids) do
         local estado, cor = '', '#d0d0d0'
         local st = tonumber(r.estado) or 0
@@ -322,7 +322,7 @@ local function desenharEventos()
         local l = g_ui.createWidget('BrtpLinha', c)
         local falta = (tonumber(b.quando) or 0) - agora
         if b.ativo then
-            l:setText(string.format('%s - VIVO! (ate %s)', tostring(b.nome or ''), tostring(b.data or '')))
+            l:setText(string.format('%s - VIVO! (até %s)', tostring(b.nome or ''), tostring(b.data or '')))
             l:setColor('#ff7b5a')
         elseif falta > 0 then
             l:setText(string.format('%s - %s (em %s)', tostring(b.nome or ''), tostring(b.data or ''), duracao(falta)))
@@ -434,12 +434,12 @@ function atualizarMarcas(forcar)
             end
             local a = BRTP_MARCAS.mumias
             if a.z == z then
-                marcar(mm, math.floor((a.x1 + a.x2) / 2), math.floor((a.y1 + a.y2) / 2), a.z, ICONE.mumias, 'Invasao das Mumias (sexta 20:30)')
+                marcar(mm, math.floor((a.x1 + a.x2) / 2), math.floor((a.y1 + a.y2) / 2), a.z, ICONE.mumias, 'Invasão das Múmias (sexta 20:30)')
             end
             for _, r in ipairs((dadosEventos and dadosEventos.raids) or {}) do
                 local p = posRaid(tostring(r.raid or ''))
                 if p and p.z == z and (tonumber(r.estado) or 0) == 0 then
-                    marcar(mm, p.x, p.y, p.z, ICONE.raid, string.format('Invasao %s: %s', tostring(r.hora or ''), tostring(r.nome or '')))
+                    marcar(mm, p.x, p.y, p.z, ICONE.raid, string.format('Invasão %s: %s', tostring(r.hora or ''), tostring(r.nome or '')))
                 end
             end
         end
@@ -459,9 +459,21 @@ local function vigiarMapa()
 end
 
 ---------------------------------------------------------------- servidor -> cliente
+-- o JSON chega em UTF-8 e as fontes do cliente sao Latin-1: converte os acentos (sem isso
+-- "Voc\u00ea" aparecia com dois simbolos estranhos no lugar do acento)
+local function paraLatin1(v, nivel)
+    if type(v) == 'string' then
+        return (v:gsub('([\194\195])([\128-\191])', function(a, b) return string.char((a:byte() - 194) * 64 + b:byte()) end))
+    elseif type(v) == 'table' and (nivel or 0) < 8 then
+        for k, x in pairs(v) do v[k] = paraLatin1(x, (nivel or 0) + 1) end
+    end
+    return v
+end
+
 local function aoReceber(protocol, opcode, buffer)
     local ok, d = pcall(json.decode, buffer)
     if not ok or type(d) ~= 'table' then return end
+    paraLatin1(d)
     respondeu = true
     if d.t == 'tasks' then
         d.recebido = agoraServidor()
@@ -569,15 +581,15 @@ end
 
 function init()
     g_ui.importStyle('brt_painel')
-    botaoTasks = modules.game_mainpanel.addToggleButton('brtTasksBotao', tr('Tasks diarias (Ctrl+Alt+T)'),
+    botaoTasks = modules.game_mainpanel.addToggleButton('brtTasksBotao', tr('Tasks diárias (Ctrl+Alt+T)'),
         '/images/options/button_taskboard', alternarTasks, false, 99998)
-    botaoEventos = modules.game_mainpanel.addToggleButton('brtEventosBotao', tr('Eventos e invasoes (Ctrl+Alt+E)'),
+    botaoEventos = modules.game_mainpanel.addToggleButton('brtEventosBotao', tr('Eventos e invasões (Ctrl+Alt+E)'),
         '/images/options/ButtonBosstiary', alternarEventos, false, 99997)
     botaoTasks:setOn(false)
     botaoEventos:setOn(false)
-    janelaTasks = criarJanela('brtTasksJanela', tr('Tasks diarias'), '/images/options/button_taskboard', botaoTasks)
+    janelaTasks = criarJanela('brtTasksJanela', tr('Tasks diárias'), '/images/options/button_taskboard', botaoTasks)
     janelaEventos = criarJanela('brtEventosJanela', tr('Eventos'), '/images/options/ButtonBosstiary', botaoEventos)
-    janelaEventos:setHeight(300)
+    janelaEventos:setHeight(340)
     ProtocolGame.registerExtendedOpcode(OPCODE, aoReceber)
     opcodeRegistrado = true
     connect(g_game, {onGameStart = aoEntrar, onGameEnd = aoSair, onTextMessage = aoMensagem})

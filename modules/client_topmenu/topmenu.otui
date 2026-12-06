@@ -70,8 +70,9 @@ TopMenuPanel
     Label
       id: topLeftOnlinePlayersLabel
       !text: '- ' .. tr('players online')
+      color: #f0e4c8
       anchors.left: prev.right
-      margin-left: 5
+      margin-left: 6
       anchors.verticalCenter: prev.verticalCenter
       width: 150
 
@@ -106,10 +107,19 @@ TopMenuPanel
       width: 50
 
   UIWidget
+    id: topDividerDiscord
+    anchors.verticalCenter: parent.verticalCenter
+    anchors.left: topLeftDiscord.right
+    margin-left: 4
+    size: 1 16
+    background-color: #2a4575aa
+    phantom: true
+
+  UIWidget
     id: topLeftYoutube
     anchors.verticalCenter: parent.verticalCenter
     anchors.left: topLeftDiscord.right
-    margin-left: 10
+    margin-left: 14
     size: 100 32
 
     UIWidget

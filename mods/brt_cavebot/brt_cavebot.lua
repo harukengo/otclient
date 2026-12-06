@@ -45,6 +45,10 @@ local desfazerPilha = {}
 local eventoRedesenho, eventoEscadas
 local calculando = false
 local botao
+-- troca de andar sozinha ao riscar: passou o risco por escada/buraco/corda/teleporte, o mapa
+-- vai para o andar (ou lugar) de chegada e o risco continua de la
+local autoAndar = true
+local chegada            -- ultimo ponto de chegada (nao troca de novo ate o risco se afastar dele)
 
 ---------------------------------------------------------------- utilidades
 local function copia(p) return {x = p.x, y = p.y, z = p.z} end
@@ -126,7 +130,7 @@ local function desenharCaminho(lista, cor, z, passo)
     local ant
     for i, p in ipairs(lista) do
         if p.z == z then
-            if ant and ant.z == z then linha(ant, p, cor .. 'cc', passo) end
+            if ant and ant.z == z and dist(ant, p) <= 20 then linha(ant, p, cor .. "cc", passo) end
             marca(p, cor, 4)
         end
         ant = p
@@ -269,6 +273,27 @@ local function atualizarConferencia()
 end
 
 ---------------------------------------------------------------- hunt: risco e waypoints
+-- passagem neste sqm que muda de andar (ou teleporta) e para onde leva
+local function trocaEm(p)
+    local pas = CAMINHO.passagemEm(p)
+    if not pas or not pas.chega or pas.t == 'P' then return nil end
+    if pas.chega.z == p.z and pas.t ~= 'T' then return nil end
+    return pas
+end
+
+local function irPara(chega, pas)
+    local cam = mapa:getCameraPosition()
+    if pas.t == 'T' then
+        mapa:setCameraPosition({x = chega.x, y = chega.y, z = chega.z})
+    else
+        -- so troca o andar (o mapa fica no mesmo lugar, o mouse continua em cima da chegada)
+        mapa:setCameraPosition({x = cam.x, y = cam.y, z = chega.z})
+    end
+    local nome = ({D = 'desceu a escada', G = 'desceu pelo bueiro', L = 'subiu a escada de mao', R = 'subiu pela corda',
+        T = 'passou pelo teleporte'})[pas.t] or (chega.z < pas.z and 'subiu a escada' or 'desceu')
+    msg(string.format('Risco %s: andar %d. Continue riscando.', nome, chega.z))
+end
+
 local function adicionarPonto(pos)
     if not pos then return end
     local lista = P.tracos[trecho]
@@ -280,13 +305,28 @@ local function adicionarPonto(pos)
     for _, t in ipairs(lista) do total = total + #t end
     if total >= MAX_PONTOS then msg(tr('Limite de pontos atingido neste trecho.')) return end
     -- mouse rapido: completa os sqm entre o ultimo ponto e o atual
+    local novos = {}
     if ult and ult.z == pos.z then
         local d = dist(ult, pos)
         for k = 1, d - 1 do
-            tr_[#tr_ + 1] = {x = math.floor(ult.x + (pos.x - ult.x) * k / d + 0.5), y = math.floor(ult.y + (pos.y - ult.y) * k / d + 0.5), z = pos.z}
+            novos[#novos + 1] = {x = math.floor(ult.x + (pos.x - ult.x) * k / d + 0.5), y = math.floor(ult.y + (pos.y - ult.y) * k / d + 0.5), z = pos.z}
         end
     end
-    tr_[#tr_ + 1] = copia(pos)
+    novos[#novos + 1] = copia(pos)
+    for _, p in ipairs(novos) do
+        tr_[#tr_ + 1] = p
+        if chegada and (chegada.z ~= p.z or dist(chegada, p) >= 2) then chegada = nil end
+        if autoAndar and riscando and not chegada then
+            local pas = trocaEm(p)
+            if pas then
+                local c = copia(pas.chega)
+                tr_[#tr_ + 1] = c
+                chegada = c
+                irPara(c, pas)
+                return -- o resto dos pontos era do andar antigo
+            end
+        end
+    end
 end
 
 local function validarWaypoints()
@@ -294,7 +334,7 @@ local function validarWaypoints()
     local n = #P.wps
     for i = 1, n do
         local a, b = P.wps[i], P.wps[i % n + 1]
-        if a.z == b.z and not a.acao and (i < n or n > 2) then
+        if a.z == b.z and not a.acao and not a.teleporte and (i < n or n > 2) then
             if dist(a, b) > 35 or not CAMINHO.caminhar(a, b) then a.problema = true end
         end
     end
@@ -322,7 +362,13 @@ local function gerarWaypoints()
     for i = 2, #pts do
         local p, ant = pts[i], pts[i - 1]
         local ult = wps[#wps]
-        if p.z ~= ant.z then
+        local pasAnt = CAMINHO.passagemEm(ant)
+        if pasAnt and pasAnt.t == 'T' and pasAnt.chega and pasAnt.chega.x == p.x and pasAnt.chega.y == p.y and pasAnt.chega.z == p.z then
+            -- risco passou pelo teleporte: pisa nele e continua do outro lado
+            if ult.x ~= ant.x or ult.y ~= ant.y or ult.z ~= ant.z then add(ant, {exato = true, teleporte = true})
+            else ult.exato, ult.teleporte = true, true end
+            add(p)
+        elseif p.z ~= ant.z then
             -- o risco trocou de andar: waypoint em cima da escada/buraco mais perto
             local pas = CAMINHO.passagemParaAndar(ant, p.z, 6, p)
             if pas then
@@ -828,6 +874,8 @@ local function atualizarBotoes()
     f.escadas:setOn(mostrarEscadas)
     f.escadas:setColor(mostrarEscadas and '#ffffff' or '#888888')
     f.legenda:setColor(mostrarLegenda and '#ffffff' or '#888888')
+    f.autoAndar:setText(autoAndar and tr('Andar auto: ligado') or tr('Andar auto: desligado'))
+    f.autoAndar:setColor(autoAndar and '#7dff8a' or '#888888')
     janela.moldura.legendaPainel:setVisible(mostrarLegenda)
     local mwb = janela.cartaoHunt:recursiveGetChildById('magicWall')
     mwb:setColor(modoMW and COR.mw or '#ffffff')
@@ -836,7 +884,8 @@ local function atualizarBotoes()
     if modoMW then
         ajuda = tr('Clique no mapa para marcar/desmarcar Magic Wall | clique de novo no botao para sair')
     elseif modo == 'riscar' then
-        ajuda = tr('Esquerdo = riscar | direito no ponto = menu, segurar = arrastar | roda = zoom, Ctrl+roda = andar')
+        ajuda = autoAndar and tr('Esquerdo = riscar (passe pela escada que o andar troca sozinho) | direito no ponto = menu | roda = zoom')
+            or tr('Esquerdo = riscar | direito no ponto = menu, segurar = arrastar | roda = zoom, Ctrl+roda = andar')
     elseif modo == 'apagar' then
         ajuda = tr('Esquerdo = apagar onde passar | roda = zoom, Ctrl+roda = andar')
     else
@@ -913,6 +962,7 @@ local function configurarMapa()
     mapa.onMouseRelease = function(self, pos, button)
         if riscando then
             riscando = false
+            chegada = nil
             local lista = P.tracos[trecho]
             if lista[#lista] and #lista[#lista] == 0 then table.remove(lista) end
             if trecho ~= 'hunt' and P.refil == 'manual' then calcularRefil() end
@@ -1003,6 +1053,11 @@ local function criarJanela()
     end
     f.escadas.onClick = function() mostrarEscadas = not mostrarEscadas atualizarBotoes() redesenhar() end
     f.legenda.onClick = function() mostrarLegenda = not mostrarLegenda atualizarBotoes() end
+    f.autoAndar.onClick = function()
+        autoAndar = not autoAndar
+        g_settings.set('brtCavebotAutoAndar', autoAndar)
+        atualizarBotoes()
+    end
     f.subir.onClick = function() mapa:floorUp(1) end
     f.descer.onClick = function() mapa:floorDown(1) end
     janela.abrir.onClick = janelaAbrir
@@ -1104,6 +1159,7 @@ end
 
 function init()
     g_ui.importStyle('brt_cavebot')
+    autoAndar = g_settings.getBoolean('brtCavebotAutoAndar', true)
     connect(g_game, {onGameEnd = aoSair})
     g_keyboard.bindKeyDown('Ctrl+Alt+C', alternar)
     if modules.client_topmenu and modules.client_topmenu.addRightGameToggleButton then

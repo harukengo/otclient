@@ -1,5 +1,5 @@
 CharacterWidget < UIWidget
-  height: 14
+  height: 19
   background-color: alpha
   &updateOnStates: |
     function(self)
@@ -10,9 +10,9 @@ CharacterWidget < UIWidget
       end
       if self.rowColor then
         if focused then
-          self:setBackgroundColor("#696767")
+          self:setBackgroundColor("#1c3661")
           self:setBorderWidth(1)
-          self:setBorderColor("#696767")
+          self:setBorderColor("#d9a441")
         else
           self:setBackgroundColor(self.rowColor)
           self:setBorderWidth(0)
@@ -46,16 +46,18 @@ CharacterWidget < UIWidget
 
   Label
     id: name
-    color: #bbbbbb
-    anchors.top: parent.top
+    color: #cfd9ea
     anchors.left: parent.left
     font: verdana-11px-monochrome
     text-auto-resize: true
     background-color: alpha
-    text-offset: 2 0
+    text-offset: 4 0
     @onSetup: |
       if g_game.getFeature(GameEnterGameShowAppearance) then
+        self:addAnchor(AnchorTop, 'parent', AnchorTop)
         self:setMarginLeft(65)
+      else
+        self:addAnchor(AnchorVerticalCenter, 'parent', AnchorVerticalCenter)
       end
 
     $on:
@@ -160,8 +162,7 @@ CharacterWidget < UIWidget
 
   Label
     id: worldName
-    color: #bbbbbb
-    anchors.top: parent.top
+    color: #9db0cf
     font: verdana-11px-monochrome
     text-auto-resize: true
     text-wrap: true
@@ -169,18 +170,20 @@ CharacterWidget < UIWidget
     &baseText: '(%s)'
     @onSetup: |
       if g_game.getFeature(GameEnterGameShowAppearance) then
+        self:addAnchor(AnchorTop, 'parent', AnchorTop)
         self:addAnchor(AnchorLeft, 'parent', AnchorLeft)
         self:setMarginLeft(502)
         self:setWidth(225)
         self:setHeight(26)
         self.baseText = '%s'
       else
+        self:addAnchor(AnchorVerticalCenter, 'parent', AnchorVerticalCenter)
         self:addAnchor(AnchorRight, 'parent', AnchorRight)
-        self:setMarginRight(5)
+        self:setMarginRight(6)
       end
 
     $on:
-      color: #ffffff
+      color: #e8c15a
 
 MainWindow
   id: charactersWindow
@@ -201,36 +204,27 @@ MainWindow
         self:setText(tr('Character List'))
       end
     else
-      self:setSize({width = 250, height = 248})
+      self:setSize({width = 290, height = 262})
     end
 
   TextList
     id: characters
-    background-color: #404040
-    border-width-top: 1
-    border-color-top: black
-    border-width-left: 1
-    border-color-left: black
-    border-width-bottom: 1
-    border-color-bottom: #747474
-    border-width-right: 1
-    border-color-right: #747474
-    padding: 1 1 1 1
+    background-color: #081020
+    border-width: 1
+    border-color: #243b63
+    padding: 2
     anchors.top: parent.top
     anchors.left: parent.left
     anchors.right: characterListScrollBar.left
     anchors.bottom: accountStatusCaption.top
-    margin-bottom: 5
-    padding: 1
+    margin-bottom: 8
     focusable: false
     vertical-scrollbar: characterListScrollBar
     auto-focus: first
     @onSetup: |
+      self:setBackgroundColor("#081020")
       if g_game.getFeature(GameEnterGameShowAppearance) then
-        self:setBackgroundColor("#404040")
         self:setPaddingTop(20)
-      else
-        self:setBackgroundColor("#565656")
       end
 
   UIWidget
@@ -384,8 +378,8 @@ MainWindow
     anchors.top: parent.top
     anchors.bottom: accountStatusCaption.top
     anchors.right: parent.right
-    margin-bottom: 5
-    step: 14
+    margin-bottom: 8
+    step: 19
     pixels-scroll: true
 
   VerticalSeparator
@@ -431,6 +425,7 @@ MainWindow
   Label
     id: accountStatusCaption
     !text: tr('Account Status') .. ':'
+    color: #9eb0cf
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.bottom: next.top
@@ -456,6 +451,7 @@ MainWindow
   Label
     id: accountStatusLabel
     !text: tr('Free Account')
+    color: #e8c15a
     anchors.left: parent.left
     text-auto-resize: true
     @onSetup: |
@@ -631,7 +627,7 @@ MainWindow
   Panel
     id: buttonHidden
     anchors.left: parent.left
-    anchors.bottom: autoReconnect.top
+    anchors.bottom: buttonOk.top
     margin-bottom: 6
     size: 165 22
     border-width-top: 1
@@ -695,35 +691,28 @@ MainWindow
       color: #c0c0c0
       @onCheckChange: onShowOutfits(self, self:isChecked())
 
-  Button
+  CheckBox
     id: autoReconnect
     anchors.left: parent.left
-    anchors.bottom: parent.bottom
-    @onSetup: |
-      if g_game.getFeature(GameEnterGameShowAppearance) then
-        self:setWidth(140)
-      else
-        self:setWidth(75)
-        self:setFont('small-9px')
-      end
-    $!on:
-      image-color: red
-    $on:
-      image-color: green
+    anchors.verticalCenter: buttonOk.verticalCenter
+    width: 112
+    color: #cfd9ea
+    !text: tr('Auto Reconnect')
 
-  Button
+  PrimaryButton
     id: buttonOk
     !text: tr('Ok')
     width: 64
     anchors.right: next.left
     anchors.bottom: parent.bottom
-    margin-right: 10
+    margin-right: 8
     @onClick: CharacterList.doLogin()
 
   Button
     id: buttonCancel
     !text: tr('Cancel')
-    width: 64
+    height: 22
+    width: 68
     anchors.right: parent.right
     anchors.bottom: parent.bottom
     @onClick: CharacterList.hide(true)

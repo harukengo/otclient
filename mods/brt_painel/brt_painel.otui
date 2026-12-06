@@ -1,35 +1,38 @@
-// BRTibia - janelas de Tasks e Eventos (ficam no painel lateral, como o bot e as skills)
+// BRTibia - janelas de Tasks e Eventos (integradas ao tema marinho/dourado)
 
 BrtpBarra < UIProgressBar
   height: 12
-  background-color: #3c8f3c
+  background-color: #256d42
+  border-width: 1
+  border-color: #26406e
   image-source: /images/ui/progressbar
   image-border: 2
-  font: verdana-11px-rounded
+  font: verdana-9px-bold
   color: #ffffff
-  text-offset: 0 1
+  text-offset: 0 0
   phantom: true
 
 BrtpTexto < Label
   font: verdana-11px-rounded
-  color: #c8c8c8
+  color: #d6e1f2
   text-wrap: true
   text-auto-resize: true
 
 BrtpTitulo < Label
   font: verdana-11px-rounded
   color: #e8c15a
-  height: 14
-  margin-top: 4
+  height: 15
+  margin-top: 5
 
 BrtpBotao < Button
   font: verdana-11px-rounded
-  height: 18
+  height: 20
   text-offset: 0 1
 
 BrtpTarefa < Panel
-  height: 40
-  margin-top: 3
+  height: 42
+  margin-top: 4
+  padding-bottom: 2
 
   UICreature
     id: criatura
@@ -49,7 +52,7 @@ BrtpTarefa < Panel
   Label
     id: titulo
     font: verdana-11px-rounded
-    color: #e0e0e0
+    color: #f0f5fc
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.top: parent.top
@@ -67,37 +70,38 @@ BrtpTarefa < Panel
 
   Label
     id: info
-    font: verdana-11px-rounded
-    color: #9a9a9a
+    font: verdana-9px-bold
+    color: #9eb2cf
     anchors.left: titulo.left
     anchors.right: parent.right
     anchors.top: barra.bottom
-    margin-top: 1
+    margin-top: 2
     height: 12
 
 BrtpLinha < Label
   font: verdana-11px-rounded
-  color: #d0d0d0
+  color: #d6e1f2
   text-wrap: true
   text-auto-resize: true
-  margin-top: 1
+  margin-top: 2
   $hover:
     color: #ffffff
 
 BrtpLinhaBotoes < Panel
-  height: 18
-  margin-top: 4
+  height: 20
+  margin-top: 5
   layout:
     type: horizontalBox
-    spacing: 3
+    spacing: 4
 
 BrtpCheck < CheckBox
   font: verdana-11px-rounded
+  color: #d6e1f2
   width: 78
   height: 15
 
 BrtpJanela < MiniWindow
-  height: 220
+  height: 240
   &save: true
 
   UIWidget
@@ -120,11 +124,11 @@ BrtpJanela < MiniWindow
     margin-right: 50
     font: verdana-11px-monochrome
     height: 13
-    color: #9d9d9dff
+    color: #e8c15a
 
   MiniWindowContents
-    padding-left: 4
-    padding-right: 4
-    padding-bottom: 4
+    padding-left: 5
+    padding-right: 5
+    padding-bottom: 5
     layout:
       type: verticalBox

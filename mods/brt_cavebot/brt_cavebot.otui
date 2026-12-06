@@ -156,6 +156,9 @@ CbJanela < MainWindow
       id: descer
       !text: tr('Descer')
       !tooltip: tr('Andar de baixo (Ctrl+roda do mouse)')
+    CbBotao
+      id: autoAndar
+      !tooltip: tr('Ligado: ao passar o risco por uma escada, buraco, corda, escada de mao ou teleporte, o mapa vai sozinho para o andar de chegada e o risco continua de la')
 
   // --- mapa
   UIWidget
