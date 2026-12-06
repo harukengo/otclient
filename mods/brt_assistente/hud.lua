@@ -24,8 +24,18 @@ local function linha(id, texto, fn)
     l:addAnchor(AnchorRight, 'parent', AnchorRight)
     if #linhas == 0 then l:addAnchor(AnchorTop, 'parent', AnchorTop) l:setMarginTop(18)
     else l:addAnchor(AnchorTop, linhas[#linhas]:getId(), AnchorBottom) end
-    l:setMarginLeft(6)
+    l:setMarginLeft(fn and 20 or 8)
     if fn then
+        -- quadradinho de estado (verde = ligado)
+        local q = g_ui.createWidget('UIWidget', janela)
+        q:setSize({width = 9, height = 9})
+        q:setPhantom(true)
+        q:setBorderWidth(1)
+        q:setBorderColor('#00000088')
+        q:addAnchor(AnchorVerticalCenter, l:getId(), AnchorVerticalCenter)
+        q:addAnchor(AnchorLeft, 'parent', AnchorLeft)
+        q:setMarginLeft(7)
+        l.indicador = q
         l.onClick = fn
         l:setTooltip('Clique para ligar/desligar')
     end
@@ -35,7 +45,8 @@ end
 
 local function cor(l, ligado, txt)
     l:setText(txt)
-    l:setColor(ligado and '#60ff70' or '#9a9a9a')
+    l:setColor(ligado and '#d8ffd8' or '#9a9a9a')
+    if l.indicador then l.indicador:setBackgroundColor(ligado and '#38d048' or (MOTOR.pausado and '#d04040' or '#505860')) end
 end
 
 function HUD.atualizar()
@@ -69,8 +80,8 @@ function HUD.criar()
     if not root then return end
     janela = g_ui.createWidget('UIWidget', root)
     janela:setId('brtHud')
-    janela:setSize({width = 190, height = 112})
-    janela:setBackgroundColor('#0b1426dd')
+    janela:setSize({width = 200, height = 114})
+    janela:setBackgroundColor('#0b1426e6')
     janela:setBorderWidth(1)
     janela:setBorderColor('#c9a24b')
     janela:setPhantom(false)

@@ -19,6 +19,21 @@ function UIX.linha(pai, altura)
     return p
 end
 
+-- bloco com moldura e titulo (as linhas vao dentro dele; a altura se ajusta ao conteudo)
+function UIX.secao(pai, titulo, cor)
+    local card = g_ui.createWidget('Panel', pai)
+    card:setBackgroundColor('#0e1830c8')
+    card:setBorderWidth(1)
+    card:setBorderColor(cor or '#c9a24b55')
+    card:setPaddingLeft(8) card:setPaddingRight(8) card:setPaddingTop(5) card:setPaddingBottom(6)
+    local l = UIVerticalLayout.create(card)
+    l:setSpacing(4)
+    l:setFitChildren(true)
+    card:setLayout(l)
+    if titulo then UIX.titulo(card, titulo) end
+    return card
+end
+
 function UIX.titulo(pai, txt)
     local l = g_ui.createWidget('BrtTitulo', pai)
     l:setText(txt)

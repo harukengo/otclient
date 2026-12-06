@@ -404,3 +404,185 @@ CbNumero < UIWidget
   color: #ffffff
   text-align: center
   size: 22 12
+
+// ---------------------------------------------------------------- sugerir hunts
+CbHuntCartao < UIWidget
+  height: 46
+  background-color: #10182a
+  border-width: 1
+  border-color: #2a3a5a
+  margin-bottom: 3
+  phantom: false
+  $hover:
+    background-color: #182440
+    border-color: #c9a24b
+
+  Label
+    id: nivel
+    width: 40
+    height: 40
+    anchors.left: parent.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 3
+    font: verdana-11px-rounded
+    color: #101010
+    text-align: center
+    phantom: true
+
+  Label
+    id: monstros
+    anchors.top: parent.top
+    anchors.left: nivel.right
+    anchors.right: ver.left
+    margin-top: 6
+    margin-left: 8
+    margin-right: 6
+    font: verdana-11px-rounded
+    color: #f0d890
+    text-auto-resize: false
+    phantom: true
+
+  Label
+    id: info
+    anchors.top: monstros.bottom
+    anchors.left: monstros.left
+    anchors.right: ver.left
+    margin-top: 4
+    margin-right: 6
+    font: verdana-11px-rounded
+    color: #a8b8d0
+    text-auto-resize: false
+    phantom: true
+
+  Button
+    id: comecar
+    !text: tr('Criar hunt aqui')
+    !tooltip: tr('Comeca um cavebot novo nesta area, com o NPC de refil da rota ja escolhido')
+    font: verdana-11px-rounded
+    width: 110
+    height: 20
+    anchors.right: parent.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 6
+
+  Button
+    id: ver
+    !text: tr('Ver no mapa')
+    font: verdana-11px-rounded
+    width: 86
+    height: 20
+    anchors.right: comecar.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 4
+
+CbHuntVazio < Label
+  font: verdana-11px-rounded
+  color: #b0b0b0
+  height: 30
+  text-align: center
+
+CbHuntsJanela < MainWindow
+  !text: tr('Sugerir hunts - areas com rota real ate o refil')
+  size: 820 560
+  @onEscape: self:destroy()
+
+  Label
+    id: lblBusca
+    !text: tr('Monstro:')
+    font: verdana-11px-rounded
+    color: #e8c15a
+    text-auto-resize: true
+    anchors.top: parent.top
+    anchors.left: parent.left
+    margin-top: 4
+
+  TextEdit
+    id: busca
+    width: 150
+    anchors.verticalCenter: lblBusca.verticalCenter
+    anchors.left: lblBusca.right
+    margin-left: 6
+
+  Label
+    id: lblNivel
+    !text: tr('Seu level:')
+    font: verdana-11px-rounded
+    color: #e8c15a
+    text-auto-resize: true
+    anchors.verticalCenter: lblBusca.verticalCenter
+    anchors.left: busca.right
+    margin-left: 14
+
+  TextEdit
+    id: nivel
+    width: 46
+    anchors.verticalCenter: lblBusca.verticalCenter
+    anchors.left: lblNivel.right
+    margin-left: 6
+
+  CheckBox
+    id: soMeu
+    !text: tr('So do meu level')
+    checked: true
+    font: verdana-11px-rounded
+    width: 130
+    anchors.verticalCenter: lblBusca.verticalCenter
+    anchors.left: nivel.right
+    margin-left: 14
+
+  ComboBox
+    id: ordem
+    width: 170
+    anchors.verticalCenter: lblBusca.verticalCenter
+    anchors.left: soMeu.right
+    margin-left: 6
+
+  Button
+    id: fechar
+    !text: tr('Fechar')
+    width: 70
+    anchors.verticalCenter: lblBusca.verticalCenter
+    anchors.right: parent.right
+
+  ScrollablePanel
+    id: lista
+    anchors.top: lblBusca.bottom
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.bottom: contagem.top
+    margin-top: 10
+    margin-bottom: 6
+    margin-right: 16
+    vertical-scrollbar: barraLista
+    layout:
+      type: verticalBox
+
+  VerticalScrollBar
+    id: barraLista
+    anchors.top: lblBusca.bottom
+    anchors.bottom: contagem.top
+    anchors.right: parent.right
+    margin-top: 10
+    margin-bottom: 6
+    step: 49
+    pixels-scroll: true
+
+  Label
+    id: contagem
+    font: verdana-11px-rounded
+    color: #8fd08f
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.bottom: legenda.top
+    margin-bottom: 2
+
+  Label
+    id: legenda
+    !text: tr('Cor do level: verde = facil para voce | amarelo = no seu nivel | vermelho = dificil. Rotas calculadas pelo mapa (escadas, buracos, cordas, portas, teleportes).')
+    font: verdana-11px-rounded
+    color: #808080
+    text-wrap: true
+    height: 28
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.bottom: parent.bottom

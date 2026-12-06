@@ -136,7 +136,8 @@ local function tick(player, pausado)
     if player:getHealth() > 0 and c.alarmeHp and MOTOR.hp(player) <= (tonumber(c.alarmeHp) or 0) then
         alarme('hp', string.format('HP baixo (%d%%)', MOTOR.hp(player)))
     end
-    if c.alarmePlayer or c.alarmePk then
+    if (c.alarmePlayer or c.alarmePk) and t - (HUNT.ultimaVarredura or 0) >= 500 then
+        HUNT.ultimaVarredura = t
         local pp = player:getPosition()
         for _, cr in ipairs(g_map.getSpectators(pp, false)) do
             if cr:isPlayer() and not cr:isLocalPlayer() and not ehAmigo(c, cr:getName()) and cr:getShield() == ShieldNone then
@@ -186,38 +187,40 @@ function HUNT.criarPainel(cont)
     local col = UIX.coluna(painel)
     col:fill('parent')
     local c = C()
-    UIX.titulo(col, 'Analisador da hunt')
+    local s1 = UIX.secao(col, 'Analisador da hunt')
     rotulos = {}
-    rotulos.tempo = UIX.texto(col, '', '#ffffff')
-    rotulos.exp = UIX.texto(col, '', '#c8e0ff')
-    rotulos.loot = UIX.texto(col, '', '#ffe08a')
-    rotulos.gasto = UIX.texto(col, '', '#ffb0a0')
-    rotulos.lucro = UIX.texto(col, '', '#80ff80')
-    rotulos.mortos = UIX.texto(col, '', '#c8c8c8')
-    local l0 = UIX.linha(col, 22)
+    rotulos.tempo = UIX.texto(s1, '', '#ffffff')
+    rotulos.exp = UIX.texto(s1, '', '#c8e0ff')
+    rotulos.loot = UIX.texto(s1, '', '#ffe08a')
+    rotulos.gasto = UIX.texto(s1, '', '#ffb0a0')
+    rotulos.lucro = UIX.texto(s1, '', '#80ff80')
+    rotulos.mortos = UIX.texto(s1, '', '#c8c8c8')
+    local l0 = UIX.linha(s1, 22)
     UIX.botao(l0, 'Zerar (nova hunt)', HUNT.zerar)
-    UIX.texto(col, 'Loot pelo preco que os NPCs do servidor pagam; gasto pelo preco de compra das potions/runas/municao.', '#8a8a8a')
+    UIX.texto(s1, 'Loot pelo preco que os NPCs do servidor pagam; gasto pelo preco de compra das potions/runas/municao.', '#8a8a8a')
 
-    UIX.titulo(col, 'Seguranca')
-    local l1 = UIX.linha(col, 22)
+    local s2 = UIX.secao(col, 'Seguranca', '#e0505066')
+    local l1 = UIX.linha(s2, 22)
     UIX.check(l1, 'Alarme de player na tela', c.alarmePlayer, function(v) c.alarmePlayer = v salvarCfg() end, 200)
     UIX.check(l1, 'e pausar tudo', c.pausarComPlayer, function(v) c.pausarComPlayer = v salvarCfg() end, 120)
-    local l2 = UIX.linha(col, 22)
+    local l2 = UIX.linha(s2, 22)
     UIX.check(l2, 'Alarme de PK (skull) na tela', c.alarmePk, function(v) c.alarmePk = v salvarCfg() end, 200)
     UIX.check(l2, 'e pausar tudo', c.pausarComPk, function(v) c.pausarComPk = v salvarCfg() end, 120)
-    local l3 = UIX.linha(col, 22)
-    UIX.check(l3, 'Alarme de mensagem privada', c.alarmePm, function(v) c.alarmePm = v salvarCfg() end, 200)
+    local l3 = UIX.linha(s2, 22)
+    UIX.check(l3, 'Alarme de mensagem privada', c.alarmePm, function(v) c.alarmePm = v salvarCfg() end, 230)
     UIX.texto(l3, 'Alarme de HP abaixo de (%):')
     UIX.edit(l3, tostring(c.alarmeHp or 30), 40, function(t) c.alarmeHp = UIX.numero(t, 30, 0, 99) salvarCfg() end)
-    local l4 = UIX.linha(col, 22)
+    local l4 = UIX.linha(s2, 22)
     UIX.texto(l4, 'Amigos (nao avisam; separados por virgula):')
     UIX.edit(l4, c.amigos or '', 320, function(t) c.amigos = t salvarCfg() end)
-    UIX.texto(col, 'Pausar tudo = cura, alvos e cavebot param (tecla Pause volta). O cavebot tambem para em PZ de PK.', '#8a8a8a')
+    UIX.texto(s2, 'Pausar tudo = cura, alvos e cavebot param (tecla Pause volta). O cavebot tambem para em PZ de PK.', '#8a8a8a')
     HUNT.atualizar()
     return painel
 end
 
 function HUNT.iniciar()
+    disconnect(g_game, {onTalk = aoFalarLoot})
+    disconnect(g_game, {onTextMessage = aoTexto, onTalk = aoFalar})
     if cfg then
         cfg.hunt = type(cfg.hunt) == 'table' and cfg.hunt or HUNT.padrao()
         for k, v in pairs(HUNT.padrao()) do if cfg.hunt[k] == nil then cfg.hunt[k] = v end end

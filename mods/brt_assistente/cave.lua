@@ -188,8 +188,9 @@ local function usarNoChao(item, pos)
 end
 
 -- compra no NPC (potions/runas/municao que ele vende), ate o maximo de cada supply
-local npcTrade
+local npcTrade, dinheiro
 local function aoAbrirTrade(itens) npcTrade = itens end
+local function aoGoods(money) dinheiro = tonumber(money) end
 
 local function passoComprar(player, a)
     local c = C()
@@ -221,17 +222,31 @@ local function passoComprar(player, a)
     local qtd = MOTOR.contarItens()
     for _, s in ipairs(c.supplies) do
         local falta = (tonumber(s.max) or 0) - (qtd[s.id] or 0) - (estado.comprado and estado.comprado[s.id] or 0)
-        local vende = false
+        local itemNpc, preco
         for _, it in ipairs(npcTrade) do
             local item = it[1]
-            if item and item:getId() == s.id then vende = true break end
+            if item and item:getId() == s.id and (tonumber(it[4]) or 0) > 0 then itemNpc, preco = item, tonumber(it[4]) break end
         end
-        if falta > 0 and vende then
+        if falta > 0 and itemNpc then
             local n = math.min(falta, 100)
+            -- so compra o que o gold paga (o servidor recusaria tudo)
+            if dinheiro and preco then
+                local gasto = 0
+                for id, q in pairs(estado.gastoPor or {}) do gasto = gasto + q end
+                n = math.min(n, math.floor((dinheiro - gasto) / preco))
+            end
+            if n <= 0 then
+                aviso('sem gold para comprar ' .. nomeItem(s.id) .. '.')
+                estado.comprado = estado.comprado or {}
+                estado.comprado[s.id] = (estado.comprado[s.id] or 0) + falta
+                return
+            end
+            estado.gastoPor = estado.gastoPor or {}
+            estado.gastoPor[s.id] = (estado.gastoPor[s.id] or 0) + n * (preco or 0)
             estado.comprado = estado.comprado or {}
             estado.comprado[s.id] = (estado.comprado[s.id] or 0) + n
             estado.ultimaCompra = t
-            g_game.buyItem(Item.create(s.id), n, false, false)
+            g_game.buyItem(itemNpc, n, false, false)
             return
         end
     end
@@ -385,6 +400,8 @@ function CAVE.ligar(v)
         if CAVE.carregar(c.projeto) then
             irPara(waypointMaisPerto())
             status('Ligado: ' .. c.projeto)
+            if not ALVOS.ligado() then aviso('os Alvos estao desligados: o cavebot vai andar sem atacar (ligue na aba Alvos).') end
+            if #c.supplies == 0 then aviso('nenhum supply configurado: o cavebot nao vai ao refil.') end
         else
             c.ligado = false
             aviso('escolha um cavebot salvo (Riscar cavebot no mapa > Salvar).')
@@ -448,7 +465,8 @@ montar = function()
     if not c then return end
     local col = UIX.coluna(painel)
     col:fill('parent')
-    local l1 = UIX.linha(col, 24)
+    local s1 = UIX.secao(col, 'Cavebot')
+    local l1 = UIX.linha(s1, 24)
     UIX.check(l1, 'Cavebot ligado', c.ligado, function(v) CAVE.ligar(v) end, 130)
     UIX.texto(l1, 'Cavebot:')
     local ops = {{'(escolha)', ''}}
@@ -464,16 +482,19 @@ montar = function()
         end
     end)
     UIX.botao(l1, 'Atualizar lista', function() montar() end)
-    statusLabel = UIX.texto(col, ultimoStatus ~= '' and ultimoStatus or 'Desligado', '#e8c15a')
+    statusLabel = UIX.texto(s1, ultimoStatus ~= '' and ultimoStatus or 'Desligado', '#e8c15a')
+    if #CAVE.projetos() == 0 then UIX.texto(s1, 'Nenhum cavebot salvo ainda: clique em "Riscar / editar no mapa".', '#ffb060') end
 
-    UIX.titulo(col, 'Supplies (o cavebot vai ao refil quando algum fica abaixo do minimo)')
-    local ls = UIX.lista(col, 170)
+    local s2 = UIX.secao(col, 'Supplies (o cavebot vai ao refil quando algum fica abaixo do minimo)')
+    local ls = UIX.lista(s2, 150)
     for _, s in ipairs(c.supplies) do linhaSupply(ls, s) end
-    local l2 = UIX.linha(col, 22)
+    if #c.supplies == 0 then UIX.texto(ls, 'Nenhum supply: o cavebot nunca vai ao refil. Adicione abaixo.', '#ffb060') end
+    local l2 = UIX.linha(s2, 22)
     UIX.botao(l2, '+ Adicionar supply', menuSupplies)
     UIX.texto(l2, 'Ir ao refil com cap abaixo de:')
     UIX.edit(l2, tostring(c.capMin or 100), 60, function(t) c.capMin = UIX.numero(t, 100, 0) salvarCfg() end)
-    UIX.texto(col, 'Como usar: risque a hunt no mapa, gere os waypoints e o refil, salve, escolha aqui e ligue.\n'
+    local s3 = UIX.secao(col, 'Como usar', '#ffffff22')
+    UIX.texto(s3, 'Como usar: risque a hunt no mapa, gere os waypoints e o refil, salve, escolha aqui e ligue.\n'
         .. 'O cavebot espera os Alvos (ataque e loot) e compra no NPC do refil o que faltar ate o maximo.\n'
         .. 'Areas proibidas e pontos especiais (esperar respawn, puxar) sao marcados no mapa.', '#8a8a8a')
 end
@@ -487,6 +508,7 @@ end
 function CAVE.atualizar() montar() end
 
 function CAVE.iniciar()
+    disconnect(g_game, {onOpenNpcTrade = aoAbrirTrade, onPlayerGoods = aoGoods})
     if cfg then
         cfg.cave = type(cfg.cave) == 'table' and cfg.cave or CAVE.padrao()
         for k, v in pairs(CAVE.padrao()) do if cfg.cave[k] == nil then cfg.cave[k] = v end end
@@ -494,11 +516,11 @@ function CAVE.iniciar()
     end
     acoes, labels, indice, estado = {}, {}, 1, {}
     MOTOR.registrar('cave', 40, tick)
-    connect(g_game, {onOpenNpcTrade = aoAbrirTrade})
+    connect(g_game, {onOpenNpcTrade = aoAbrirTrade, onPlayerGoods = aoGoods})
 end
 
 function CAVE.parar()
     MOTOR.remover('cave')
-    disconnect(g_game, {onOpenNpcTrade = aoAbrirTrade})
+    disconnect(g_game, {onOpenNpcTrade = aoAbrirTrade, onPlayerGoods = aoGoods})
     painel, statusLabel = nil, nil
 end

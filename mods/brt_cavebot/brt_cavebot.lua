@@ -1546,142 +1546,106 @@ function testarRota()
     msg(txt)
 end
 
----------------------------------------------------------------- sugerir hunts (pelos spawns do servidor)
-local regioes
-local function montarRegioes()
-    if regioes then return regioes end
-    if not dadosSpawns() then return nil end
-    local agrup = {}
-    local TAM = 40
-    for z, blocos in pairs(spawnsPorBloco) do
-        for _, lista in pairs(blocos) do
-            for _, sp in ipairs(lista) do
-                local k = z .. ':' .. math.floor(sp.x / TAM) .. ':' .. math.floor(sp.y / TAM)
-                local r = agrup[k]
-                if not r then
-                    r = {z = z, sx = 0, sy = 0, n = 0, mons = {}, exp = 0, hpMax = 0}
-                    agrup[k] = r
-                end
-                for _, m in ipairs(sp.mons) do
-                    local inf = infoMonstro(m[1])
-                    r.mons[m[1]] = (r.mons[m[1]] or 0) + m[2]
-                    r.n = r.n + m[2]
-                    r.sx, r.sy = r.sx + sp.x * m[2], r.sy + sp.y * m[2]
-                    if inf then
-                        r.exp = r.exp + inf[1] * m[2]
-                        r.hpMax = math.max(r.hpMax, inf[2])
-                    end
-                end
-            end
-        end
+---------------------------------------------------------------- sugerir hunts (spawns do servidor com rota real ate o refil)
+-- dados_hunts.lua e gerado do automap + passagens: so entram areas com caminho de verdade (andando,
+-- escadas, buracos, cordas, portas e teleportes) ate um NPC de refil e de volta.
+local hunts
+local function dadosHunts()
+    if hunts then return hunts end
+    if not BRT_HUNTS and not _G.BRT_HUNTS then pcall(dofile, 'dados_hunts') end
+    local t = BRT_HUNTS or _G.BRT_HUNTS
+    if not t then return nil end
+    hunts = {}
+    for _, h in ipairs(t) do
+        hunts[#hunts + 1] = {x = h[1], y = h[2], z = h[3], exp = h[4], lvl = h[5], npc = h[6], cidade = h[7],
+            ida = h[8], volta = h[9], mons = h[10], nx = h[11], ny = h[12], nz = h[13]}
     end
-    regioes = {}
-    for _, r in pairs(agrup) do
-        if r.n >= 4 and r.exp > 0 then
-            r.x, r.y = math.floor(r.sx / r.n), math.floor(r.sy / r.n)
-            -- level sugerido (estimativa): pelo monstro mais forte da area
-            r.lvl = math.max(8, math.floor(r.hpMax / 22))
-            local lista = {}
-            for nome, q in pairs(r.mons) do lista[#lista + 1] = {nome, q} end
-            table.sort(lista, function(a, b) return a[2] > b[2] end)
-            r.lista = lista
-            local cid, md = '', nil
-            for _, c in ipairs(BRTCB_DADOS.cidades or {}) do
-                local d = dist(c, r) + math.abs(c.z - r.z) * 30
-                if not md or d < md then cid, md = c.nome, d end
-            end
-            r.cidade = (md and md < 400) and cid or ''
-            regioes[#regioes + 1] = r
-        end
-    end
-    return regioes
+    return hunts
 end
 
+local ORDENS = {{'Mais XP por volta', 'xp'}, {'Mais perto do refil', 'perto'}, {'Level mais baixo', 'lvl'}}
 local janelaH
 function janelaHunts()
     if janelaH and not janelaH:isDestroyed() then janelaH:destroy() janelaH = nil return end
-    local rs = montarRegioes()
-    if not rs then msg('Sem dados de spawns.') return end
-    janelaH = g_ui.createWidget('MainWindow', rootWidget)
-    janelaH:setText('Sugerir hunts (spawns do servidor)')
-    janelaH:setSize({width = 620, height = 460})
-    local lb = g_ui.createWidget('Label', janelaH)
-    lb:setText('Monstro:') lb:setFont('verdana-11px-rounded') lb:setTextAutoResize(true)
-    lb:addAnchor(AnchorTop, 'parent', AnchorTop) lb:addAnchor(AnchorLeft, 'parent', AnchorLeft) lb:setMarginTop(4)
-    local busca = g_ui.createWidget('TextEdit', janelaH)
-    busca:setWidth(160)
-    busca:addAnchor(AnchorVerticalCenter, 'prev', AnchorVerticalCenter) busca:addAnchor(AnchorLeft, 'prev', AnchorRight) busca:setMarginLeft(6)
-    local lb2 = g_ui.createWidget('Label', janelaH)
-    lb2:setText('Seu level:') lb2:setFont('verdana-11px-rounded') lb2:setTextAutoResize(true)
-    lb2:addAnchor(AnchorVerticalCenter, 'prev', AnchorVerticalCenter) lb2:addAnchor(AnchorLeft, 'prev', AnchorRight) lb2:setMarginLeft(12)
-    local nivel = g_ui.createWidget('TextEdit', janelaH)
-    nivel:setWidth(50)
+    local hs = dadosHunts()
+    if not hs then msg('Sem os dados de hunts (dados_hunts.lua).') return end
+    janelaH = g_ui.createWidget('CbHuntsJanela', rootWidget)
     local pl = g_game.getLocalPlayer()
-    nivel:setText(tostring(pl and pl:getLevel() or 8))
-    nivel:addAnchor(AnchorVerticalCenter, 'prev', AnchorVerticalCenter) nivel:addAnchor(AnchorLeft, 'prev', AnchorRight) nivel:setMarginLeft(6)
-    local moldura = g_ui.createWidget('Panel', janelaH)
-    moldura:addAnchor(AnchorTop, 'parent', AnchorTop) moldura:setMarginTop(30)
-    moldura:addAnchor(AnchorLeft, 'parent', AnchorLeft) moldura:addAnchor(AnchorRight, 'parent', AnchorRight)
-    moldura:addAnchor(AnchorBottom, 'parent', AnchorBottom) moldura:setMarginBottom(26)
-    moldura:setBackgroundColor('#00000055')
-    local lista = g_ui.createWidget('ScrollablePanel', moldura)
-    lista:fill('parent') lista:setMarginRight(14)
-    local lay = UIVerticalLayout.create(lista) lay:setSpacing(2) lista:setLayout(lay)
-    local barra = g_ui.createWidget('VerticalScrollBar', moldura)
-    barra:addAnchor(AnchorTop, 'parent', AnchorTop) barra:addAnchor(AnchorBottom, 'parent', AnchorBottom) barra:addAnchor(AnchorRight, 'parent', AnchorRight)
-    barra:setStep(30) barra.pixelsScroll = true
-    lista:setVerticalScrollBar(barra)
-    local rod = g_ui.createWidget('Label', janelaH)
-    rod:setFont('verdana-11px-rounded') rod:setColor('#8a8a8a')
-    rod:setText('Clique numa area para ver no mapa. Level sugerido e uma estimativa pelo monstro mais forte.')
-    rod:addAnchor(AnchorBottom, 'parent', AnchorBottom) rod:addAnchor(AnchorLeft, 'parent', AnchorLeft) rod:addAnchor(AnchorRight, 'parent', AnchorRight)
-    local fechar = g_ui.createWidget('Button', janelaH)
-    fechar:setText('Fechar') fechar:setWidth(70)
-    fechar:addAnchor(AnchorTop, 'parent', AnchorTop) fechar:addAnchor(AnchorRight, 'parent', AnchorRight)
-    fechar.onClick = function() janelaH:destroy() janelaH = nil end
+    janelaH.nivel:setText(tostring(pl and pl:getLevel() or 8))
+    for _, o in ipairs(ORDENS) do janelaH.ordem:addOption(o[1], o[2]) end
+    local lista = janelaH.lista
+    local function irPara(h, comecar)
+        if not janela or not janela:isVisible() then abrir() end
+        mapa:setCameraPosition({x = h.x, y = h.y, z = h.z})
+        mostrarSpawns = true
+        if comecar then
+            guardarDesfazer()
+            local esp = P.espaco
+            P = novoProjeto()
+            P.espaco = esp
+            janela.nome:setText('')
+            -- ja escolhe o NPC de refil da rota calculada
+            for i, r in ipairs(BRTCB_DADOS.refil or {}) do
+                if r.x == h.nx and r.y == h.ny and r.z == h.nz then P.refil = i janela.cartaoRefil.refil:setCurrentOptionByData(i) break end
+            end
+            calcularRefil()
+            msg(string.format('Hunt nova em %s: risque a volta passando pelos spawns (pontos coloridos) e clique em Gerar waypoints. Refil: %s.',
+                h.mons, h.npc))
+            janelaH:destroy() janelaH = nil
+        end
+        atualizarBotoes()
+        redesenhar()
+        janela:raise()
+        if janelaH then janelaH:raise() end
+    end
     local function preencher()
         lista:destroyChildren()
-        local filtro = busca:getText():lower()
-        local lv = tonumber(nivel:getText()) or 999
+        local filtro = janelaH.busca:getText():lower()
+        local lv = tonumber(janelaH.nivel:getText()) or 999
+        local soMeu = janelaH.soMeu:isChecked()
         local sel = {}
-        for _, r in ipairs(rs) do
-            local ok = r.lvl <= lv + 20 and r.lvl >= lv * 0.4
-            if filtro ~= '' then
-                ok = false
-                for nome in pairs(r.mons) do if nome:lower():find(filtro, 1, true) then ok = true break end end
-            end
-            if ok then sel[#sel + 1] = r end
+        for _, h in ipairs(hs) do
+            local ok = true
+            if soMeu then ok = h.lvl <= lv + 15 and h.lvl >= lv * 0.35 end
+            if ok and filtro ~= '' then ok = h.mons:lower():find(filtro, 1, true) ~= nil end
+            if ok then sel[#sel + 1] = h end
         end
-        table.sort(sel, function(a, b) return a.exp > b.exp end)
-        for i = 1, math.min(80, #sel) do
-            local r = sel[i]
-            local partes = {}
-            for k = 1, math.min(4, #r.lista) do partes[#partes + 1] = r.lista[k][2] .. 'x ' .. r.lista[k][1] end
-            local l = g_ui.createWidget('Label', lista)
-            l:setFont('verdana-11px-rounded')
-            l:setHeight(30)
-            l:setTextWrap(true)
-            l:setPhantom(false)
-            l:setText(string.format('%s  (%d, %d, %d) - level ~%d - %d xp por volta\n%s', r.cidade ~= '' and r.cidade or 'fora de cidade',
-                r.x, r.y, r.z, r.lvl, r.exp, table.concat(partes, ', ')))
-            l:setColor(i % 2 == 0 and '#d8d8d8' or '#ffffff')
-            l:setBackgroundColor(i % 2 == 0 and '#ffffff08' or '#00000000')
-            l.onClick = function()
-                if not janela or not janela:isVisible() then abrir() end
-                mapa:setCameraPosition({x = r.x, y = r.y, z = r.z})
-                mostrarSpawns = true
-                atualizarBotoes()
-                redesenhar()
-                janela:raise()
-            end
+        local ordem = janelaH.ordem:getCurrentOption() and janelaH.ordem:getCurrentOption().data or 'xp'
+        table.sort(sel, function(a, b)
+            if ordem == 'perto' then return a.ida + a.volta < b.ida + b.volta end
+            if ordem == 'lvl' then if a.lvl ~= b.lvl then return a.lvl < b.lvl end return a.exp > b.exp end
+            return a.exp > b.exp
+        end)
+        for i = 1, math.min(60, #sel) do
+            local h = sel[i]
+            local c = g_ui.createWidget('CbHuntCartao', lista)
+            local dif = h.lvl - lv
+            local cor = dif <= -30 and '#4caf50' or dif <= 0 and '#8bc34a' or dif <= 10 and '#e0b030' or '#e05040'
+            c.nivel:setText(tostring(h.lvl))
+            c.nivel:setBackgroundColor(cor)
+            c.nivel:setTooltip('Level sugerido (estimativa pelo monstro mais forte)')
+            c.monstros:setText(h.mons)
+            local function mil(n) return tostring(n):reverse():gsub('(%d%d%d)', '%1.'):reverse():gsub('^%.', '') end
+            c.info:setText(string.format('Refil %s%s  -  %d sqm ate o refil  -  ~%s xp por volta',
+                h.npc, h.cidade ~= '' and (' (' .. h.cidade .. ')') or '', h.ida, mil(h.exp)))
+            c:setTooltip(string.format('Area em %d, %d, %d (andar %d)\nRota real: %d sqm da hunt ate o %s e %d sqm de volta\nMonstros: %s',
+                h.x, h.y, h.z, h.z, h.ida, h.npc, h.volta, h.mons))
+            c.ver.onClick = function() irPara(h, false) end
+            c.comecar.onClick = function() irPara(h, true) end
+            c.onDoubleClick = function() irPara(h, false) end
         end
+        janelaH.contagem:setText(string.format('%d area(s) com rota real ate o refil  (de %d no servidor)%s', #sel, #hs,
+            #sel > 60 and ' - mostrando as 60 primeiras' or ''))
         if #sel == 0 then
-            local l = g_ui.createWidget('Label', lista)
-            l:setText('Nenhuma area com esse filtro.') l:setFont('verdana-11px-rounded')
+            local l = g_ui.createWidget('CbHuntVazio', lista)
+            l:setText('Nenhuma area com esse filtro. Desmarque "So do meu level" ou mude o nome do monstro.')
         end
     end
-    busca.onTextChange = preencher
-    nivel.onTextChange = preencher
+    janelaH.busca.onTextChange = preencher
+    janelaH.nivel.onTextChange = preencher
+    janelaH.ordem.onOptionChange = preencher
+    janelaH.soMeu.onCheckChange = preencher
+    janelaH.fechar.onClick = function() janelaH:destroy() janelaH = nil end
     preencher()
     janelaH:raise()
     janelaH:focus()

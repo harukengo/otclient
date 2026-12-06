@@ -45,10 +45,18 @@ local function prioridadeDe(c, nome)
     return c.todos and 9 or nil
 end
 
-local function alcancavel(de, para)
+-- caminho ate o monstro: guardado por 1 s (calcular para cada monstro a cada tique pesava)
+local cacheCaminho = {}
+local function alcancavel(de, para, id)
     if MOTOR.dist(de, para) <= 1 then return true end
-    local ok, dirs, res = pcall(g_map.findPath, de, para, 600, 16)   -- 16 = ignora criaturas no caminho
-    return ok and (res == 0 or (type(dirs) == 'table' and #dirs > 0))
+    local t = MOTOR.agora()
+    local k = id or (para.x .. ',' .. para.y)
+    local c = cacheCaminho[k]
+    if c and t - c.t < 1000 and c.x == para.x and c.y == para.y and c.dx == de.x and c.dy == de.y then return c.ok end
+    local ok, dirs, res = pcall(g_map.findPath, de, para, 400, 16)   -- 16 = ignora criaturas no caminho
+    local r = ok and (res == 0 or (type(dirs) == 'table' and #dirs > 0)) or false
+    cacheCaminho[k] = {ok = r, t = t, x = para.x, y = para.y, dx = de.x, dy = de.y}
+    return r
 end
 
 local function escolher(player, c)
@@ -62,7 +70,7 @@ local function escolher(player, c)
                 if prio then
                     local d = MOTOR.dist(pp, p)
                     local peso = prio * 1000 + d * 10 + cr:getHealthPercent() / 20
-                    if (not mPeso or peso < mPeso) and alcancavel(pp, p) then melhor, mPeso = cr, peso end
+                    if (not mPeso or peso < mPeso) and alcancavel(pp, p, cr:getId()) then melhor, mPeso = cr, peso end
                 end
             end
         end
@@ -172,13 +180,16 @@ end
 local function tickLoot(player, c)
     local t = MOTOR.agora()
     if not lootAtual then
-        while corpos[1] and t - corpos[1].t > 60000 do table.remove(corpos, 1) end
+        -- corpos velhos ou longe ficam para tras (nao vale andar a tela toda atras de loot)
+        local pp0 = player:getPosition()
+        while corpos[1] and (t - corpos[1].t > 30000 or not corpos[1].pos or corpos[1].pos.z ~= pp0.z
+            or MOTOR.dist(corpos[1].pos, pp0) > 8) do table.remove(corpos, 1) end
         local cp = table.remove(corpos, 1)
         if not cp then return end
         lootAtual = {pos = cp.pos, t = t, nome = cp.nome}
     end
     local L = lootAtual
-    if t - L.t > 10000 then terminarLoot() return end
+    if not L.pos or t - L.t > 7000 then terminarLoot() return end
     local pp = player:getPosition()
     if pp.z ~= L.pos.z then terminarLoot() return end
     if MOTOR.dist(pp, L.pos) > 1 then
@@ -234,7 +245,7 @@ aoTexto = function(mode, texto)
         local m = mortos[i]
         if t - m.t < 4000 and m.nome:lower() == nome:lower() then
             table.remove(mortos, i)
-            corpos[#corpos + 1] = {pos = m.pos, nome = m.nome, t = t}
+            if m.pos and #corpos < 8 then corpos[#corpos + 1] = {pos = m.pos, nome = m.nome, t = t} end
             return
         end
     end
@@ -247,16 +258,25 @@ end
 
 function ALVOS.alvo() return alvo end
 
+local ultimoTick = 0
 local function tick(player, pausado)
     local c = C()
     if not c or not c.ligado or pausado or player:getHealth() <= 0 then
         alvo = nil
         return
     end
+    local agora = MOTOR.agora()
+    if agora - ultimoTick < 200 then return end
+    ultimoTick = agora
+    if agora - (ALVOS.limpezaCache or 0) > 10000 then ALVOS.limpezaCache = agora cacheCaminho = {} end
+    -- o jogador esta atacando um PLAYER (PvP): nao troca o alvo dele por um monstro
+    local atacando = g_game.getAttackingCreature()
+    if atacando and atacando:isPlayer() then alvo = nil return end
     -- alvo morreu: guarda onde ficou o corpo
     if alvo then
         if alvo:isDead() or alvo:getHealthPercent() <= 0 or alvo:isRemoved() then
-            mortos[#mortos + 1] = {nome = alvo:getName(), pos = alvo:getPosition(), t = MOTOR.agora()}
+            local pos = ALVOS.ultimaPos
+            if pos and pos.x ~= 65535 then mortos[#mortos + 1] = {nome = alvo:getName(), pos = pos, t = MOTOR.agora()} end
             if #mortos > 10 then table.remove(mortos, 1) end
             alvo = nil
         end
@@ -270,6 +290,8 @@ local function tick(player, pausado)
             g_game.attack(novo)
         end
         alvo = novo
+        local np = novo:getPosition()
+        if np then ALVOS.ultimaPos = {x = np.x, y = np.y, z = np.z} end
         local chase = c.modo == 'perseguir' and ChaseOpponent or DontChase
         if g_game.getChaseMode() ~= chase then g_game.setChaseMode(chase) end
         if c.modo == 'distancia' then manterDistancia(player, c) end
@@ -342,17 +364,19 @@ montar = function()
     if not c then return end
     local col = UIX.coluna(painel)
     col:fill('parent')
-    local l1 = UIX.linha(col, 24)
+    local s1 = UIX.secao(col, 'Ataque')
+    local l1 = UIX.linha(s1, 24)
     UIX.check(l1, 'Alvos ligado (atacar sozinho)', c.ligado, function(v) c.ligado = v salvarCfg() if ALVOS.aoMudar then ALVOS.aoMudar() end end, 230)
     UIX.combo(l1, MODOS, c.modo, function(v) c.modo = v salvarCfg() end, 150)
     UIX.texto(l1, 'distancia:')
     UIX.edit(l1, tostring(c.distancia or 3), 30, function(t) c.distancia = UIX.numero(t, 3, 1, 6) salvarCfg() end)
     UIX.check(l1, 'Atacar qualquer monstro (alem da lista)', c.todos, function(v) c.todos = v salvarCfg() end, 280)
 
-    UIX.titulo(col, 'Monstros (prioridade 1 e atacado primeiro; "Ignorar" nunca ataca)')
-    local lm = UIX.lista(col, 120)
+    local s2 = UIX.secao(col, 'Monstros (prioridade 1 e atacado primeiro; "Ignorar" nunca ataca)')
+    local lm = UIX.lista(s2, 104)
     for _, e in ipairs(c.lista) do linhaMonstro(lm, e) end
-    local l2 = UIX.linha(col, 22)
+    if #c.lista == 0 then UIX.texto(lm, c.todos and 'Lista vazia: ataca qualquer monstro.' or 'Lista vazia: adicione monstros abaixo.', '#8a8a8a') end
+    local l2 = UIX.linha(s2, 22)
     local nomeEdit = UIX.edit(l2, '', 180)
     UIX.botao(l2, 'Adicionar', function()
         local n = nomeEdit:getText():gsub('^%s+', ''):gsub('%s+$', '')
@@ -372,23 +396,24 @@ montar = function()
         salvarCfg() montar()
     end)
 
-    UIX.titulo(col, 'Ataques automaticos no alvo (magias e runas do servidor, na ordem da lista)')
-    local la = UIX.lista(col, 110)
+    local s3 = UIX.secao(col, 'Magias e runas no alvo (do servidor, na ordem da lista)')
+    local la = UIX.lista(s3, 96)
     for _, r in ipairs(c.ataques) do linhaAtaque(la, r) end
-    local l3 = UIX.linha(col, 22)
+    if #c.ataques == 0 then UIX.texto(la, 'Nenhuma: so ataque corpo a corpo/distancia normal.', '#8a8a8a') end
+    local l3 = UIX.linha(s3, 22)
     UIX.botao(l3, '+ Adicionar magia ou runa', menuAtaques)
 
-    UIX.titulo(col, 'Loot')
-    local l4 = UIX.linha(col, 24)
+    local s4 = UIX.secao(col, 'Loot')
+    local l4 = UIX.linha(s4, 24)
     UIX.check(l4, 'Abrir os corpos e pegar o loot', c.loot.ligado, function(v) c.loot.ligado = v salvarCfg() end, 230)
     UIX.check(l4, 'Gold', c.loot.gold ~= false, function(v) c.loot.gold = v salvarCfg() end, 60)
     UIX.texto(l4, 'itens que o NPC paga a partir de:')
     UIX.edit(l4, tostring(c.loot.valorMin or 100), 60, function(t) c.loot.valorMin = UIX.numero(t, 100, 0) salvarCfg() end)
     UIX.texto(l4, 'gp')
-    local l5 = UIX.linha(col, 22)
+    local l5 = UIX.linha(s4, 22)
     UIX.texto(l5, 'Pegar sempre (ids, separados por virgula):')
     UIX.edit(l5, c.loot.ids or '', 300, function(t) c.loot.ids = t salvarCfg() end)
-    UIX.texto(col, 'O loot vai para a ultima bag aberta que tiver espaco. Os precos sao os que os NPCs do servidor pagam.', '#8a8a8a')
+    UIX.texto(s4, 'O loot vai para a ultima bag aberta que tiver espaco. Os precos sao os que os NPCs do servidor pagam.', '#8a8a8a')
 end
 
 function ALVOS.criarPainel(cont)
@@ -400,6 +425,8 @@ end
 function ALVOS.atualizar() montar() end
 
 function ALVOS.iniciar()
+    disconnect(g_game, {onTalk = aoFalarLoot})
+    disconnect(g_game, {onTextMessage = aoTexto})
     if cfg then
         cfg.alvos = type(cfg.alvos) == 'table' and cfg.alvos or ALVOS.padrao()
         local p = ALVOS.padrao()
