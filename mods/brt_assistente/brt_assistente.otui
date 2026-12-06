@@ -1,0 +1,722 @@
+// BRTibia Assistente - estilos e janela
+
+BrtTitulo < Label
+  font: verdana-11px-rounded
+  color: #e8c15a
+  text-auto-resize: true
+
+BrtTexto < Label
+  font: verdana-11px-rounded
+  color: #c8c8c8
+  text-auto-resize: true
+
+BrtSecao < FlatPanel
+  padding: 6
+  background-color: #00000055
+
+BrtAba < ButtonBox
+  size: 96 24
+  font: verdana-11px-rounded
+
+// aba do bot: largura pelo texto
+BrtAbaBot < ButtonBox
+  height: 24
+  font: verdana-11px-rounded
+  text-horizontal-auto-resize: true
+  padding: 0 12 0 12
+  $!checked:
+    color: #d8c89a
+
+// colunas da aba do bot (os controles do vBot sao mostrados aqui)
+BrtColunaBot < ScrollablePanel
+  layout:
+    type: verticalBox
+    spacing: 2
+  padding-right: 10
+
+BrtPainelBot < Panel
+  anchors.fill: parent
+
+BrtModo < ButtonBox
+  size: 70 22
+  font: verdana-11px-rounded
+
+// linha de regra de cura (magia ou potion)
+BrtRegra < Panel
+  height: 26
+  margin-top: 2
+  background-color: #ffffff0a
+
+  CheckBox
+    id: ativo
+    anchors.left: parent.left
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 4
+    width: 16
+    !tooltip: tr('Liga/desliga esta regra')
+
+  UIItem
+    id: icone
+    size: 22 22
+    virtual: true
+    phantom: true
+    anchors.left: prev.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 2
+
+  ComboBox
+    id: escolha
+    width: 270
+    anchors.left: prev.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 4
+
+  ComboBox
+    id: condicao
+    width: 58
+    anchors.left: prev.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 6
+
+  HorizontalScrollBar
+    id: limite
+    width: 130
+    minimum: 5
+    maximum: 99
+    step: 1
+    anchors.left: prev.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 6
+
+  Label
+    id: valor
+    width: 44
+    font: verdana-11px-rounded
+    color: #ffffff
+    text-align: center
+    anchors.left: prev.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 4
+
+  Button
+    id: remover
+    text: X
+    size: 20 20
+    color: #ff7070
+    anchors.right: parent.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 4
+    !tooltip: tr('Remover')
+
+BrtMagiaLinha < Label
+  font: verdana-11px-rounded
+  height: 18
+  focusable: true
+  text-offset: 4 2
+  background-color: alpha
+  color: #d0d0d0
+  $focus:
+    background-color: #e8c15a44
+    color: #ffffff
+  $hover !focus:
+    background-color: #ffffff14
+
+BrtLocalLinha < BrtMagiaLinha
+
+BrtAssistente < MainWindow
+  id: brtAssistente
+  !text: tr('BRTibia Assistente')
+  size: 980 640
+  @onEscape: modules.brt_assistente.alternarJanela()
+
+  // barra do bot (vBot): config, liga/desliga, editar e o editor de riscar
+  Panel
+    id: barraBot
+    height: 22
+    anchors.top: parent.top
+    anchors.left: parent.left
+    anchors.right: parent.right
+
+    Button
+      id: pausa
+      width: 90
+      height: 20
+      font: verdana-11px-rounded
+      anchors.left: parent.left
+      anchors.verticalCenter: parent.verticalCenter
+      !tooltip: tr('Pausa geral: cura, alvos e cavebot (tecla Pause)')
+
+    Button
+      id: opcoes
+      !text: tr('Config...')
+      width: 70
+      height: 20
+      font: verdana-11px-rounded
+      anchors.left: prev.right
+      anchors.verticalCenter: parent.verticalCenter
+      margin-left: 6
+      !tooltip: tr('Exportar/importar configuracao, copiar de outro personagem, painel de status')
+
+    Button
+      id: riscar
+      !text: tr('Riscar cavebot no mapa')
+      width: 160
+      height: 20
+      font: verdana-11px-rounded
+      anchors.left: prev.right
+      anchors.verticalCenter: parent.verticalCenter
+      margin-left: 6
+      !tooltip: tr('Abre o editor de cavebot no mapa (Ctrl+Alt+C): risca a hunt e salva para a aba Cavebot')
+
+    CheckBox
+      id: usarVbot
+      !text: tr('vBot (avancado)')
+      font: verdana-11px-rounded
+      width: 120
+      anchors.left: prev.right
+      anchors.verticalCenter: parent.verticalCenter
+      margin-left: 12
+      !tooltip: tr('Mostra as abas do vBot antigo. Desligado: o vBot nao roda (tudo e feito pelo Assistente)')
+
+    BrtTitulo
+      id: lblBot
+      !text: tr('vBot:')
+      anchors.left: prev.right
+      anchors.verticalCenter: parent.verticalCenter
+      margin-left: 6
+
+    ComboBox
+      id: config
+      width: 110
+      anchors.left: prev.right
+      anchors.verticalCenter: parent.verticalCenter
+      margin-left: 6
+      !tooltip: tr('Configuracao do bot (pasta em /bot)')
+
+    Button
+      id: liga
+      width: 70
+      height: 20
+      font: verdana-11px-rounded
+      anchors.left: prev.right
+      anchors.verticalCenter: parent.verticalCenter
+      margin-left: 6
+      !tooltip: tr('Liga/desliga o bot (macros, cavebot, targetbot...)')
+
+    Button
+      id: editar
+      !text: tr('Scripts')
+      width: 60
+      height: 20
+      font: verdana-11px-rounded
+      anchors.left: prev.right
+      anchors.verticalCenter: parent.verticalCenter
+      margin-left: 6
+
+    Label
+      id: status
+      font: verdana-11px-rounded
+      color: #9fe09f
+      text-align: right
+      anchors.left: prev.right
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      margin-left: 6
+
+  // abas: Cura, Suporte e Magias + as abas do bot (criadas sozinhas)
+  Panel
+    id: abas
+    height: 24
+    anchors.top: barraBot.bottom
+    anchors.left: parent.left
+    anchors.right: parent.right
+    margin-top: 6
+    layout:
+      type: horizontalBox
+      spacing: 3
+
+    BrtAba
+      id: abaCura
+      !text: tr('Cura')
+    BrtAba
+      id: abaSuporte
+      !text: tr('Suporte')
+    BrtAba
+      id: abaMagias
+      !text: tr('Magias')
+    BrtAba
+      id: abaAlvos
+      !text: tr('Alvos')
+    BrtAba
+      id: abaCave
+      !text: tr('Cavebot')
+    BrtAba
+      id: abaHunt
+      !text: tr('Hunt')
+
+  HorizontalSeparator
+    id: sep
+    anchors.top: abas.bottom
+    anchors.left: parent.left
+    anchors.right: parent.right
+    margin-top: 4
+
+  Panel
+    id: conteudo
+    anchors.top: sep.bottom
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.bottom: fechar.top
+    margin-top: 6
+    margin-bottom: 6
+
+  Label
+    id: dica
+    font: verdana-11px-rounded
+    color: #8a8a8a
+    anchors.left: parent.left
+    anchors.right: fechar.left
+    anchors.verticalCenter: fechar.verticalCenter
+    text-auto-resize: false
+
+  Button
+    id: fechar
+    !text: tr('Fechar')
+    width: 80
+    anchors.right: parent.right
+    anchors.bottom: parent.bottom
+    @onClick: modules.brt_assistente.alternarJanela()
+
+// ---------------------------------------------------------------- aba Cura
+BrtPainelCura < Panel
+  anchors.fill: parent
+
+  CheckBox
+    id: ligado
+    !text: tr('Cura automatica')
+    font: verdana-11px-rounded
+    color: #9fe09f
+    width: 260
+    anchors.top: parent.top
+    anchors.left: parent.left
+
+  BrtTexto
+    id: lblVoc
+    !text: tr('Vocacao:')
+    anchors.verticalCenter: ligado.verticalCenter
+    anchors.left: ligado.right
+    margin-left: 20
+
+  ComboBox
+    id: vocacao
+    width: 120
+    anchors.verticalCenter: ligado.verticalCenter
+    anchors.left: lblVoc.right
+    margin-left: 6
+
+  ProgressBar
+    id: barraHp
+    height: 14
+    width: 150
+    background-color: #c03030
+    anchors.verticalCenter: ligado.verticalCenter
+    anchors.right: parent.right
+  ProgressBar
+    id: barraMp
+    height: 14
+    width: 150
+    background-color: #3050d0
+    anchors.top: barraHp.bottom
+    anchors.right: parent.right
+    margin-top: 2
+
+  BrtTitulo
+    id: tMagias
+    !text: tr('Magias de cura')
+    anchors.top: barraMp.bottom
+    anchors.left: parent.left
+    margin-top: 8
+  BrtTexto
+    text: (vale a regra com o MENOR limite: deixe a magia mais forte com o limite mais baixo)
+    color: #8a8a8a
+    anchors.verticalCenter: tMagias.verticalCenter
+    anchors.left: tMagias.right
+    margin-left: 8
+
+  BrtSecao
+    id: listaMagias
+    layout: verticalBox
+    height: 150
+    anchors.top: tMagias.bottom
+    anchors.left: parent.left
+    anchors.right: parent.right
+    margin-top: 4
+
+  Button
+    id: addMagia
+    !text: tr('+ Adicionar magia')
+    width: 140
+    anchors.top: listaMagias.bottom
+    anchors.left: parent.left
+    margin-top: 4
+
+  BrtTitulo
+    id: tPot
+    !text: tr('Potions / runas em si')
+    anchors.top: addMagia.bottom
+    anchors.left: parent.left
+    margin-top: 10
+
+  BrtSecao
+    id: listaPotions
+    layout: verticalBox
+    height: 150
+    anchors.top: tPot.bottom
+    anchors.left: parent.left
+    anchors.right: parent.right
+    margin-top: 4
+
+  Button
+    id: addPotion
+    !text: tr('+ Adicionar potion')
+    width: 140
+    anchors.top: listaPotions.bottom
+    anchors.left: parent.left
+    margin-top: 4
+
+// ---------------------------------------------------------------- aba Suporte
+BrtLinhaSuporte < Panel
+  height: 28
+  margin-top: 4
+
+  CheckBox
+    id: ativo
+    font: verdana-11px-rounded
+    width: 250
+    anchors.left: parent.left
+    anchors.verticalCenter: parent.verticalCenter
+
+  ComboBox
+    id: escolha
+    width: 230
+    anchors.left: prev.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 6
+
+  BrtTexto
+    id: extra
+    anchors.left: prev.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-left: 8
+
+BrtPainelSuporte < Panel
+  anchors.fill: parent
+  layout: verticalBox
+
+// ---------------------------------------------------------------- aba Magias
+BrtPainelMagias < Panel
+  anchors.fill: parent
+
+  BrtTexto
+    id: lblCat
+    !text: tr('Mostrar:')
+    anchors.top: parent.top
+    anchors.left: parent.left
+    margin-top: 4
+  ComboBox
+    id: categoria
+    width: 120
+    anchors.verticalCenter: lblCat.verticalCenter
+    anchors.left: lblCat.right
+    margin-left: 6
+  BrtTexto
+    id: lblBusca
+    !text: tr('Buscar:')
+    anchors.verticalCenter: lblCat.verticalCenter
+    anchors.left: categoria.right
+    margin-left: 14
+  TextEdit
+    id: busca
+    width: 160
+    anchors.verticalCenter: lblCat.verticalCenter
+    anchors.left: lblBusca.right
+    margin-left: 6
+  CheckBox
+    id: soMeuLevel
+    !text: tr('So o que ja posso usar')
+    font: verdana-11px-rounded
+    width: 180
+    anchors.verticalCenter: lblCat.verticalCenter
+    anchors.left: busca.right
+    margin-left: 14
+
+  TextList
+    id: lista
+    background-color: #0a0f1acc
+    vertical-scrollbar: listaScroll
+    anchors.top: categoria.bottom
+    anchors.left: parent.left
+    anchors.bottom: parent.bottom
+    width: 430
+    margin-top: 8
+    padding: 2
+  VerticalScrollBar
+    id: listaScroll
+    anchors.top: lista.top
+    anchors.bottom: lista.bottom
+    anchors.left: lista.right
+    step: 18
+    pixels-scroll: true
+
+  BrtSecao
+    id: detalhe
+    anchors.top: lista.top
+    anchors.left: listaScroll.right
+    anchors.right: parent.right
+    anchors.bottom: parent.bottom
+    margin-left: 8
+
+    BrtTitulo
+      id: nome
+      anchors.top: parent.top
+      anchors.left: parent.left
+    Label
+      id: info
+      font: verdana-11px-rounded
+      color: #c8c8c8
+      text-wrap: true
+      text-auto-resize: true
+      anchors.top: nome.bottom
+      anchors.left: parent.left
+      anchors.right: parent.right
+      margin-top: 8
+    Button
+      id: usar
+      !text: tr('Usar agora')
+      anchors.top: info.bottom
+      anchors.left: parent.left
+      anchors.right: parent.right
+      margin-top: 12
+    Button
+      id: addCura
+      !text: tr('Adicionar na cura')
+      anchors.top: prev.bottom
+      anchors.left: parent.left
+      anchors.right: parent.right
+      margin-top: 4
+
+// ---------------------------------------------------------------- aba Rotas
+BrtPainelRotas < Panel
+  anchors.fill: parent
+
+  UIWidget
+    id: moldura
+    image-source: /images/ui/1pixel_down_frame
+    image-border: 1
+    anchors.top: parent.top
+    anchors.left: parent.left
+    anchors.bottom: parent.bottom
+    width: 430
+
+    Minimap
+      id: mapa
+      anchors.fill: parent
+      margin: 1
+
+  BrtModo
+    id: modoMover
+    !text: tr('Mover')
+    !tooltip: tr('Arraste o mapa. Roda do mouse = zoom. Ctrl+roda = andar.')
+    anchors.top: parent.top
+    anchors.left: moldura.right
+    margin-left: 8
+  BrtModo
+    id: modoRiscar
+    !text: tr('Riscar')
+    !tooltip: tr('Segure o botao esquerdo e risque o caminho no mapa')
+    anchors.top: parent.top
+    anchors.left: prev.right
+    margin-left: 3
+  BrtModo
+    id: modoLocal
+    !text: tr('Refil')
+    !tooltip: tr('Clique no mapa onde fica o depot / NPC / banco')
+    anchors.top: parent.top
+    anchors.left: prev.right
+    margin-left: 3
+
+  BrtTexto
+    id: lblTrecho
+    !text: tr('Trecho:')
+    anchors.top: modoMover.bottom
+    anchors.left: moldura.right
+    margin-left: 8
+    margin-top: 10
+  ComboBox
+    id: trecho
+    anchors.verticalCenter: lblTrecho.verticalCenter
+    anchors.left: lblTrecho.right
+    anchors.right: parent.right
+    margin-left: 6
+
+  Button
+    id: desfazer
+    !text: tr('Desfazer')
+    width: 72
+    anchors.top: trecho.bottom
+    anchors.left: moldura.right
+    margin-left: 8
+    margin-top: 6
+  Button
+    id: limpar
+    !text: tr('Limpar')
+    width: 72
+    anchors.top: prev.top
+    anchors.left: prev.right
+    margin-left: 3
+  Button
+    id: centralizar
+    !text: tr('Eu')
+    !tooltip: tr('Centraliza o mapa em voce')
+    width: 66
+    anchors.top: prev.top
+    anchors.left: prev.right
+    margin-left: 3
+
+  BrtTexto
+    id: lblPasso
+    !text: tr('Distancia entre pontos:')
+    anchors.top: desfazer.bottom
+    anchors.left: moldura.right
+    margin-left: 8
+    margin-top: 8
+  HorizontalScrollBar
+    id: passo
+    minimum: 2
+    maximum: 10
+    step: 1
+    anchors.top: lblPasso.bottom
+    anchors.left: moldura.right
+    anchors.right: valorPasso.left
+    margin-left: 8
+    margin-top: 3
+  Label
+    id: valorPasso
+    width: 50
+    font: verdana-11px-rounded
+    text-align: center
+    anchors.top: lblPasso.bottom
+    anchors.right: parent.right
+
+  BrtTitulo
+    id: tLocais
+    !text: tr('Locais de refil (na ordem)')
+    anchors.top: passo.bottom
+    anchors.left: moldura.right
+    margin-left: 8
+    margin-top: 10
+  TextList
+    id: locais
+    background-color: #0a0f1acc
+    height: 92
+    anchors.top: tLocais.bottom
+    anchors.left: moldura.right
+    anchors.right: parent.right
+    margin-left: 8
+    margin-top: 3
+    padding: 2
+  ComboBox
+    id: tipoLocal
+    width: 96
+    anchors.top: locais.bottom
+    anchors.left: moldura.right
+    margin-left: 8
+    margin-top: 4
+  TextEdit
+    id: npcLocal
+    !tooltip: tr('Nome do NPC (potions/banco). Ex.: Xodet')
+    anchors.top: prev.top
+    anchors.left: prev.right
+    anchors.right: removerLocal.left
+    margin-left: 3
+    margin-right: 3
+  Button
+    id: removerLocal
+    text: X
+    width: 22
+    color: #ff7070
+    anchors.top: tipoLocal.top
+    anchors.right: parent.right
+
+  BrtTexto
+    id: lblSaque
+    !text: tr('Sacar no banco (gold):')
+    anchors.top: tipoLocal.bottom
+    anchors.left: moldura.right
+    margin-left: 8
+    margin-top: 8
+  TextEdit
+    id: saque
+    width: 90
+    anchors.verticalCenter: lblSaque.verticalCenter
+    anchors.right: parent.right
+
+  BrtTitulo
+    id: tSalvar
+    !text: tr('Script')
+    anchors.top: lblSaque.bottom
+    anchors.left: moldura.right
+    margin-left: 8
+    margin-top: 12
+  TextEdit
+    id: nomeRota
+    !tooltip: tr('Nome do script (letras, numeros, _ e -)')
+    anchors.top: tSalvar.bottom
+    anchors.left: moldura.right
+    anchors.right: salvar.left
+    margin-left: 8
+    margin-top: 3
+    margin-right: 3
+  Button
+    id: salvar
+    !text: tr('Salvar')
+    width: 64
+    anchors.top: tSalvar.bottom
+    margin-top: 3
+    anchors.right: parent.right
+  ComboBox
+    id: salvas
+    anchors.top: nomeRota.bottom
+    anchors.left: moldura.right
+    anchors.right: apagar.left
+    margin-left: 8
+    margin-top: 4
+    margin-right: 3
+  Button
+    id: apagar
+    !text: tr('Apagar')
+    width: 64
+    anchors.top: nomeRota.bottom
+    margin-top: 4
+    anchors.right: parent.right
+
+  Button
+    id: exportar
+    !text: tr('Enviar para o CaveBot')
+    height: 28
+    color: #9fe09f
+    anchors.bottom: resumo.top
+    anchors.left: moldura.right
+    anchors.right: parent.right
+    margin-left: 8
+    margin-bottom: 4
+  Label
+    id: resumo
+    font: verdana-11px-rounded
+    color: #a0a0a0
+    text-wrap: true
+    height: 30
+    anchors.bottom: parent.bottom
+    anchors.left: moldura.right
+    anchors.right: parent.right
+    margin-left: 8

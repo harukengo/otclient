@@ -132,6 +132,10 @@ CbJanela < MainWindow
       !text: tr('Desfazer')
       !tooltip: tr('Desfaz o ultimo risco ou alteracao (Ctrl+Z)')
     CbBotao
+      id: refazer
+      !text: tr('Refazer')
+      !tooltip: tr('Refaz o que foi desfeito (Ctrl+Y)')
+    CbBotao
       id: emMim
       !text: tr('Em mim')
       !tooltip: tr('Centraliza o mapa no seu personagem')
@@ -160,6 +164,14 @@ CbJanela < MainWindow
     CbBotao
       id: legenda
       !text: tr('Legenda')
+    CbBotao
+      id: spawns
+      !text: tr('Spawns')
+      !tooltip: tr('Mostra os spawns de monstros do servidor na area visivel (passe o mouse para ver quais)')
+    CbBotao
+      id: hunts
+      !text: tr('Sugerir hunts')
+      !tooltip: tr('Lista as areas de caca do servidor por monstro e level (dos spawns do servidor)')
     CbBotao
       id: subir
       !text: tr('Subir')
@@ -262,6 +274,15 @@ CbJanela < MainWindow
       CbBotao
         id: limpar
         !text: tr('Limpar tudo')
+      CbLinha
+        CbBotao
+          id: testar
+          !text: tr('Testar rota')
+          !tooltip: tr('Calcula o tamanho da volta e do refil e o tempo estimado, e marca trechos sem caminho')
+        CbBotao
+          id: pronta
+          !text: tr('Salvar como rota pronta')
+          !tooltip: tr('Guarda uma copia em /brt_cavebot/prontas para usar em outro personagem ou compartilhar')
 
     CbCartao
       id: cartaoRefil
@@ -287,6 +308,12 @@ CbJanela < MainWindow
         ComboBox
           id: vender
           width: 150
+      CheckBox
+        id: municao
+        !text: tr('Comprar municao tambem (Roger/Lana)')
+        !tooltip: tr('Depois das potions/runas, passa no NPC de municao mais perto e compra flechas/bolts/spears')
+        font: verdana-11px-rounded
+        text-auto-resize: true
       CheckBox
         id: cube
         !text: tr('Refil de emergencia com !cube')
@@ -370,3 +397,10 @@ CbAbrirItem < Label
   $focus:
     background-color: #ffffff22
     color: #ffffff
+
+CbNumero < UIWidget
+  phantom: true
+  font: verdana-11px-rounded
+  color: #ffffff
+  text-align: center
+  size: 22 12

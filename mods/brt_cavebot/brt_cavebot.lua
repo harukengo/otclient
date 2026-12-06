@@ -33,7 +33,7 @@ local LEGENDA = {
 }
 local TRECHOS = {'hunt', 'ida', 'volta'}
 local NOME_TRECHO = {hunt = 'HUNT', ida = 'IDA', volta = 'VOLTA'}
-local MODOS = {'riscar', 'mover', 'apagar'}
+local MODOS = {'riscar', 'mover', 'apagar', 'proibir'}
 
 local janela, mapa, P
 local trecho, modo = 'hunt', 'riscar'
@@ -42,6 +42,10 @@ local marcas = {}
 local zDesenhado
 local riscando, apagando, arrastando
 local desfazerPilha = {}
+local refazerPilha = {}
+local mostrarSpawns = false
+local proibindo          -- retangulo sendo desenhado no modo 'proibir'
+local eventoAoVivo
 local eventoRedesenho, eventoEscadas
 local calculando = false
 local botao
@@ -60,7 +64,7 @@ local function novoProjeto()
         nome = '', espaco = 5,
         tracos = {hunt = {}, ida = {}, volta = {}},  -- cada traco = lista de posicoes
         wps = {}, inicio = 1,
-        mw = {},
+        mw = {}, proibidas = {}, municao = false,
         refil = 'auto', vender = 'book', cube = false,
         calc = nil,  -- refil calculado
     }
@@ -73,6 +77,14 @@ local function guardarDesfazer()
     if not ok then return end
     desfazerPilha[#desfazerPilha + 1] = texto
     if #desfazerPilha > 40 then table.remove(desfazerPilha, 1) end
+    refazerPilha = {}
+end
+
+local function estadoAtual()
+    local copiaP = {}
+    for k, v in pairs(P) do if k ~= 'calc' then copiaP[k] = v end end
+    local ok, texto = pcall(json.encode, copiaP)
+    return ok and texto or nil
 end
 
 local function nomeLimpo(t) return (t or ''):gsub('[^%w_%-]', ''):sub(1, 30) end
@@ -95,13 +107,15 @@ end
 -- as marcas sao reaproveitadas entre um desenho e outro (criar e destruir ~2600 widgets a cada
 -- movimento do mouse travava o cliente); "usadas" diz quantas estao em uso no desenho atual
 local usadas = 0
+local rotulos, usadosRot = {}, 0   -- numeros dos waypoints (pool proprio)
 
 local function limparMarcas()
     if mapa and not mapa:isDestroyed() and mapa:getLayout() then mapa:getLayout():disableUpdates() end
     for _, w in ipairs(marcas) do if not w:isDestroyed() then w:destroy() end end
+    for _, w in ipairs(rotulos) do if not w:isDestroyed() then w:destroy() end end
     if mapa and not mapa:isDestroyed() and mapa:getLayout() then mapa:getLayout():enableUpdates() end
-    marcas = {}
-    usadas = 0
+    marcas, rotulos = {}, {}
+    usadas, usadosRot = 0, 0
 end
 
 local function marca(pos, cor, tam, borda, texto, dica)
@@ -120,6 +134,48 @@ local function marca(pos, cor, tam, borda, texto, dica)
     mapa:centerInPosition(w, pos)
     if not w:isVisible() then w:show() end
     return w
+end
+
+-- numeros dos waypoints (pool proprio, como as marcas)
+local function rotulo(pos, texto, cor)
+    usadosRot = usadosRot + 1
+    local w = rotulos[usadosRot]
+    if not w or w:isDestroyed() then
+        w = g_ui.createWidget('CbNumero', mapa)
+        rotulos[usadosRot] = w
+    end
+    w:setText(texto)
+    w:setColor(cor or '#ffffff')
+    mapa:centerInPosition(w, pos)
+    if not w:isVisible() then w:show() end
+end
+
+---------------------------------------------------------------- spawns do servidor
+local spawnsPorBloco      -- [z][bx..','..by] = lista de {x, y, z, r, mons = {{nome, qtd}}}
+local BLOCO = 64
+local function dadosSpawns()
+    if spawnsPorBloco then return true end
+    if not BRT_SPAWNS and not _G.BRT_SPAWNS then pcall(dofile, 'dados_spawns') end
+    local txt = BRT_SPAWNS or _G.BRT_SPAWNS
+    if not txt then return false end
+    spawnsPorBloco = {}
+    for linha in txt:gmatch('[^\n]+') do
+        local x, y, z, r, resto = linha:match('^(%d+) (%d+) (%d+) (%d+) (.+)$')
+        if x then
+            x, y, z, r = tonumber(x), tonumber(y), tonumber(z), tonumber(r)
+            local mons = {}
+            for nome, q in resto:gmatch('([^|]+)%*(%d+)') do mons[#mons + 1] = {nome, tonumber(q)} end
+            local k = math.floor(x / BLOCO) .. ',' .. math.floor(y / BLOCO)
+            spawnsPorBloco[z] = spawnsPorBloco[z] or {}
+            spawnsPorBloco[z][k] = spawnsPorBloco[z][k] or {}
+            table.insert(spawnsPorBloco[z][k], {x = x, y = y, z = z, r = r, mons = mons})
+        end
+    end
+    return true
+end
+local function infoMonstro(nome)
+    local t = BRT_MONSTROS or _G.BRT_MONSTROS
+    return t and t[nome]
 end
 
 -- pontinhos entre dois pontos do mesmo andar
@@ -146,6 +202,72 @@ local function desenharCaminho(lista, cor, z, passo)
             marca(p, cor, 4)
         end
         ant = p
+    end
+end
+
+local function desenharSpawns(z)
+    if not mostrarSpawns or not dadosSpawns() then return end
+    local w, h = mapa:getWidth(), mapa:getHeight()
+    local a = mapa:getTilePosition({x = mapa:getX() + 2, y = mapa:getY() + 2})
+    local b = mapa:getTilePosition({x = mapa:getX() + w - 2, y = mapa:getY() + h - 2})
+    if not a or not b or not spawnsPorBloco[z] then return end
+    local n = 0
+    for bx = math.floor(a.x / BLOCO), math.floor(b.x / BLOCO) do
+        for by = math.floor(a.y / BLOCO), math.floor(b.y / BLOCO) do
+            for _, sp in ipairs(spawnsPorBloco[z][bx .. ',' .. by] or {}) do
+                if sp.x >= a.x and sp.x <= b.x and sp.y >= a.y and sp.y <= b.y and n < 600 then
+                    n = n + 1
+                    local exp, partes = 0, {}
+                    for _, m in ipairs(sp.mons) do
+                        local inf = infoMonstro(m[1])
+                        exp = math.max(exp, inf and inf[1] or 0)
+                        partes[#partes + 1] = string.format('%s x%d%s', m[1], m[2], inf and string.format(' (%d xp, %d hp)', inf[1], inf[2]) or '')
+                    end
+                    local cor = exp >= 2000 and '#ff3030' or exp >= 700 and '#ff9a30' or exp >= 150 and '#ffe030' or '#9aff9a'
+                    marca(sp, cor, 5, '#000000', nil, table.concat(partes, '\n'))
+                end
+            end
+        end
+    end
+end
+
+local function desenharProibidas(z)
+    for _, ar in ipairs(P.proibidas or {}) do
+        if ar.z == z then
+            local passo = math.max(1, passoPeloZoom())
+            local tam = 3 + math.max(0, mapa:getZoom()) * 2
+            for x = ar.x1, ar.x2, passo do
+                marca({x = x, y = ar.y1, z = z}, '#ff2020c0', tam)
+                marca({x = x, y = ar.y2, z = z}, '#ff2020c0', tam)
+            end
+            for y = ar.y1, ar.y2, passo do
+                marca({x = ar.x1, y = y, z = z}, '#ff2020c0', tam)
+                marca({x = ar.x2, y = y, z = z}, '#ff2020c0', tam)
+            end
+            marca({x = math.floor((ar.x1 + ar.x2) / 2), y = math.floor((ar.y1 + ar.y2) / 2), z = z}, '#ff202080', 9, '#ff0000', nil,
+                'Area proibida: o cavebot nao passa e os Alvos nao atacam aqui dentro (apague no modo apagar)')
+        end
+    end
+    if proibindo and proibindo.z == z then
+        local x1, x2 = math.min(proibindo.x1, proibindo.x2), math.max(proibindo.x1, proibindo.x2)
+        local y1, y2 = math.min(proibindo.y1, proibindo.y2), math.max(proibindo.y1, proibindo.y2)
+        for x = x1, x2 do marca({x = x, y = y1, z = z}, '#ff8080', 2) marca({x = x, y = y2, z = z}, '#ff8080', 2) end
+        for y = y1, y2 do marca({x = x1, y = y, z = z}, '#ff8080', 2) marca({x = x2, y = y, z = z}, '#ff8080', 2) end
+    end
+end
+
+-- cavebot do Assistente rodando: onde o personagem esta e para onde vai
+local function desenharAoVivo(z)
+    local cave = modules.brt_assistente and modules.brt_assistente.CAVE
+    local e = cave and cave.estado and cave.estado()
+    if not e or not e.ligado then return end
+    local player = g_game.getLocalPlayer()
+    if player then
+        local pp = player:getPosition()
+        if pp.z == z then marca(pp, '#00ffff', 11, '#000000', nil, 'Voce (cavebot rodando)') end
+    end
+    if e.destino and e.destino.z == z then
+        marca(e.destino, '#ff00ff', 9, '#ffffff', nil, string.format('Indo para o passo %d/%d (%s)', e.indice or 0, e.total or 0, e.acao or ''))
     end
 end
 
@@ -178,10 +300,14 @@ local function redesenhar()
     -- recalcula uma vez so no fim
     local layout = mapa:getLayout()
     if layout then layout:disableUpdates() end
-    usadas = 0
+    usadas, usadosRot = 0, 0
     local ok, err = pcall(desenharTudo)
     for i = usadas + 1, #marcas do
         local w = marcas[i]
+        if not w:isDestroyed() and w:isVisible() then w:hide() end
+    end
+    for i = usadosRot + 1, #rotulos do
+        local w = rotulos[i]
         if not w:isDestroyed() and w:isVisible() then w:hide() end
     end
     if layout then layout:enableUpdates() layout:update() end
@@ -236,6 +362,7 @@ desenharTudo = function()
                 else
                     marca(w, w.problema and COR.problema or COR.wp, 6, w.problema and '#ffffff' or nil, nil, dica)
                 end
+                if mapa:getZoom() >= 2 and n <= 400 then rotulo({x = w.x, y = w.y - 1, z = w.z}, tostring(i)) end
             end
         end
     end
@@ -243,6 +370,9 @@ desenharTudo = function()
         if m.z == z then marca(m, COR.mw, 8, '#ffffff', nil, string.format('Magic Wall (%d, %d, %d)', m.x, m.y, m.z)) end
     end
     desenharEscadas(z)
+    desenharProibidas(z)
+    desenharSpawns(z)
+    desenharAoVivo(z)
 end
 
 local function pedirRedesenho()
@@ -285,18 +415,19 @@ local function atualizarConferencia()
         end
     end
     local nome = nomeLimpo(janela.nome:getText())
-    local bot = pastaBot()
     if nome == '' then
         add('#ff6060', '! digite o nome do cavebot')
         ok = false
-    elseif not bot then
-        add('#ff6060', '! nao achei a pasta do vBot (ligue o bot no Assistente: Alt+B)')
-        ok = false
-    elseif g_resources.fileExists('/bot/' .. bot .. '/cavebot_configs/' .. nome .. '.cfg') then
-        add('#ffd060', '  vai substituir ' .. nome .. ' (o antigo vai para backup)')
+    elseif g_resources.fileExists(PASTA .. '/' .. nome .. '.acoes.json') then
+        add('#ffd060', '  vai substituir o cavebot ' .. nome)
+    end
+    if #(P.proibidas or {}) > 0 then add('#ff9090', '+ ' .. #P.proibidas .. ' area(s) proibida(s)') end
+    if P.municao then
+        if P.calc and P.calc.npc2 then add('#c8c8ff', '+ municao: ' .. P.calc.npc2.nome)
+        else add('#ffb000', '! municao: sem caminho ate um NPC de municao') end
     end
     janela.cartaoConferencia.conferencia:setColoredText(table.concat(L))
-    janela.cartaoConferencia.salvar:setEnabled(#P.wps >= 2 and not calculando and nome ~= '' and bot ~= nil)
+    janela.cartaoConferencia.salvar:setEnabled(#P.wps >= 2 and not calculando and nome ~= '')
     return ok
 end
 
@@ -357,8 +488,15 @@ local function adicionarPonto(pos)
     end
 end
 
+local function dentroProibida(p)
+    for _, ar in ipairs(P.proibidas or {}) do
+        if p.z == ar.z and p.x >= ar.x1 and p.x <= ar.x2 and p.y >= ar.y1 and p.y <= ar.y2 then return true end
+    end
+    return false
+end
+
 local function validarWaypoints()
-    for _, w in ipairs(P.wps) do w.problema = nil end
+    for _, w in ipairs(P.wps) do w.problema = dentroProibida(w) or nil end
     local n = #P.wps
     for i = 1, n do
         local a, b = P.wps[i], P.wps[i % n + 1]
@@ -458,6 +596,12 @@ local function apagarEm(pos)
     for i = #P.mw, 1, -1 do
         if P.mw[i].z == pos.z and dist(P.mw[i], pos) <= 0 then table.remove(P.mw, i) mudou = true end
     end
+    for i = #(P.proibidas or {}), 1, -1 do
+        local ar = P.proibidas[i]
+        if pos.z == ar.z and pos.x >= ar.x1 and pos.x <= ar.x2 and pos.y >= ar.y1 and pos.y <= ar.y2 then
+            table.remove(P.proibidas, i) mudou = true
+        end
+    end
     if mudou then pedirRedesenho() end
     return mudou
 end
@@ -500,7 +644,30 @@ local function menuWaypoint(i, mousePos)
         caixa.edit:setWidth(220)
         caixa.edit:focus()
     end)
+    menu:addSeparator()
+    for _, sgs in ipairs({10, 20, 30, 60}) do
+        menu:addOption(string.format('Esperar respawn aqui (%d s)', sgs), mudar(function() w.acao = 'esperar:' .. sgs end))
+    end
+    for _, n in ipairs({2, 3, 4, 5}) do
+        menu:addOption(string.format('Puxar: so seguir com %d monstros juntos', n), mudar(function() w.acao = 'lure:' .. n end))
+    end
+    menu:addOption(tr('Usar uma magia aqui...'), function()
+        local itens = {}
+        for _, sp in pairs((SpellInfo and SpellInfo.Default) or {}) do
+            if sp.brtCategoria == 'suporte' or sp.brtCategoria == 'ataque' then itens[#itens + 1] = sp end
+        end
+        table.sort(itens, function(a, b) return a.name < b.name end)
+        local m2 = g_ui.createWidget('PopupMenu')
+        m2:setGameMenu(true)
+        for _, sp in ipairs(itens) do
+            m2:addOption(sp.name .. ' (' .. sp.words .. ')', function() guardarDesfazer() w.acao = 'magia:' .. sp.words redesenhar() end)
+        end
+        m2:display(g_window.getMousePosition())
+    end)
     if w.acao then menu:addOption(tr('Tirar a acao'), mudar(function() w.acao = nil end)) end
+    menu:addSeparator()
+    if i > 1 then menu:addOption(tr('Mover para antes (ordem)'), mudar(function() P.wps[i], P.wps[i - 1] = P.wps[i - 1], P.wps[i] end)) end
+    if i < #P.wps then menu:addOption(tr('Mover para depois (ordem)'), mudar(function() P.wps[i], P.wps[i + 1] = P.wps[i + 1], P.wps[i] end)) end
     menu:addSeparator()
     menu:addOption(tr('Apagar este waypoint'), mudar(function()
         table.remove(P.wps, i)
@@ -634,38 +801,64 @@ calcularRefil = function()
                 return
             end
             -- volta: do NPC ate o inicio da hunt (pode ser outro caminho: buraco nao se sobe)
-            textoRefil(string.format(('Calculando a volta de %s...'), melhor.r.npc), '#ffd060')
-            CAMINHO.buscar(melhor.res.fim, {origem}, function(volta)
-                if meu ~= idCalculo or not janela then return end
-                calculando = false
-                local esp = 10
-                local ida, pIda = pontosDoCaminho(melhor.res, esp)
-                P.calc = {ida = ida, passagens = pIda, npc = {x = melhor.r.x, y = melhor.r.y, z = melhor.r.z, nome = melhor.r.npc},
-                    cidade = melhor.r.cidade, custo = melhor.res.custo, fim = melhor.res.fim}
-                if volta then
-                    local v, pV = pontosDoCaminho(volta, esp)
-                    P.calc.volta = v
-                    for _, q in ipairs(pV) do P.calc.passagens[#P.calc.passagens + 1] = q end
-                else
-                    P.calc.aviso = 'sem caminho de volta: risque a VOLTA'
+            local function fazerVolta(inicioVolta, leg2, loja2)
+                textoRefil(string.format(('Calculando a volta de %s...'), melhor.r.npc), '#ffd060')
+                CAMINHO.buscar(inicioVolta, {origem}, function(volta)
+                    if meu ~= idCalculo or not janela then return end
+                    calculando = false
+                    local esp = 10
+                    local ida, pIda = pontosDoCaminho(melhor.res, esp)
+                    P.calc = {ida = ida, passagens = pIda, npc = {x = melhor.r.x, y = melhor.r.y, z = melhor.r.z, nome = melhor.r.npc},
+                        cidade = melhor.r.cidade, custo = melhor.res.custo, fim = melhor.res.fim}
+                    if leg2 and loja2 then
+                        P.calc.ate2 = pontosDoCaminho(leg2, 10)
+                        P.calc.npc2 = {x = loja2.x, y = loja2.y, z = loja2.z, nome = loja2.npc}
+                    end
+                    if volta then
+                        local v, pV = pontosDoCaminho(volta, esp)
+                        P.calc.volta = v
+                        for _, q in ipairs(pV) do P.calc.passagens[#P.calc.passagens + 1] = q end
+                    else
+                        P.calc.aviso = 'sem caminho de volta: risque a VOLTA'
+                    end
+                    local npas = #P.calc.passagens
+                    textoRefil(string.format(('%s (%s): ida %d sqm%s.'), melhor.r.npc,
+                        (melhor.r.cidade ~= '' and melhor.r.cidade or 'fora de cidade'), melhor.res.custo,
+                        npas > 0 and (', ' .. npas .. ' passagem(ns)') or ''), '#80ff80')
+                    -- !cube: caminho do templo da cidade ate o NPC
+                    local cid
+                    for _, c in ipairs(BRTCB_DADOS.cidades) do if c.nome == melhor.r.cidade then cid = c end end
+                    if P.cube and cid then
+                        CAMINHO.buscar({x = cid.x, y = cid.y, z = cid.z}, CAMINHO.pertoDe(melhor.r), function(rc)
+                            if meu ~= idCalculo or not P.calc then return end
+                            if rc then P.calc.doTemplo = pontosDoCaminho(rc, 10) end
+                            atualizarConferencia()
+                        end)
+                    end
+                    redesenhar()
+                    atualizarConferencia()
+                end)
+            end
+            -- municao: passa no NPC de municao mais perto do NPC de potions antes de voltar
+            local lojas = modules.brt_assistente and modules.brt_assistente.BRT_LOJAS
+            if P.municao and lojas then
+                local loja2, md
+                for _, l in ipairs(lojas) do
+                    if l.tipo:find('muni') then
+                        local d = dist(l, melhor.r) + math.abs(l.z - melhor.r.z) * 40
+                        if not md or d < md then loja2, md = l, d end
+                    end
                 end
-                local npas = #P.calc.passagens
-                textoRefil(string.format(('%s (%s): ida %d sqm%s.'), melhor.r.npc,
-                    (melhor.r.cidade ~= '' and melhor.r.cidade or 'fora de cidade'), melhor.res.custo,
-                    npas > 0 and (', ' .. npas .. ' passagem(ns)') or ''), '#80ff80')
-                -- !cube: caminho do templo da cidade ate o NPC
-                local cid
-                for _, c in ipairs(BRTCB_DADOS.cidades) do if c.nome == melhor.r.cidade then cid = c end end
-                if P.cube and cid then
-                    CAMINHO.buscar({x = cid.x, y = cid.y, z = cid.z}, CAMINHO.pertoDe(melhor.r), function(rc)
-                        if meu ~= idCalculo or not P.calc then return end
-                        if rc then P.calc.doTemplo = pontosDoCaminho(rc, 10) end
-                        atualizarConferencia()
+                if loja2 then
+                    textoRefil(string.format('Calculando o caminho ate %s (municao)...', loja2.npc), '#ffd060')
+                    CAMINHO.buscar(melhor.res.fim, CAMINHO.pertoDe(loja2), function(leg2)
+                        if meu ~= idCalculo or not janela then return end
+                        if leg2 then fazerVolta(leg2.fim, leg2, loja2) else fazerVolta(melhor.res.fim) end
                     end)
+                    return
                 end
-                redesenhar()
-                atualizarConferencia()
-            end)
+            end
+            fazerVolta(melhor.res.fim)
             return
         end
         textoRefil(string.format(('Calculando caminho ate %s (%d de %d)...'), r.npc, i, #candidatos), '#ffd060')
@@ -679,10 +872,19 @@ calcularRefil = function()
 end
 
 ---------------------------------------------------------------- vBot
-local function linhasWaypoint(L, w, mws)
+local function linhasWaypoint(L, w, mws, nativo)
     local function add(a, v) L[#L + 1] = a .. ':' .. v end
     local pos = w.x .. ',' .. w.y .. ',' .. w.z
     local acao = w.acao
+    local esp, valor = (acao or ''):match('^(%a+):(.+)$')
+    if esp == 'esperar' or esp == 'lure' or esp == 'magia' then
+        add('goto', pos .. (w.exato and ',0' or ''))
+        if nativo then add(esp, valor)
+        elseif esp == 'esperar' then add('delay', tostring((tonumber(valor) or 20) * 1000))
+        elseif esp == 'magia' then add('say', valor) end
+        for _, m in ipairs(mws or {}) do add('usewith', MW_RUNA .. ',' .. m.x .. ',' .. m.y .. ',' .. m.z) end
+        return
+    end
     if acao == 'escada' or acao == 'bueiro' then
         add('use', pos)
     elseif acao == 'corda' then
@@ -701,7 +903,7 @@ local function linhasWaypoint(L, w, mws)
     for _, m in ipairs(mws or {}) do add('usewith', MW_RUNA .. ',' .. m.x .. ',' .. m.y .. ',' .. m.z) end
 end
 
-function gerarScript(proj)
+function gerarScript(proj, nativo)
     proj = proj or P
     local L = {}
     local function add(a, v) L[#L + 1] = a .. ':' .. v end
@@ -721,7 +923,7 @@ function gerarScript(proj)
     local n = #proj.wps
     for k = 0, n - 1 do
         local i = (proj.inicio - 1 + k) % n + 1
-        linhasWaypoint(L, proj.wps[i], mwPorWp[i])
+        linhasWaypoint(L, proj.wps[i], mwPorWp[i], nativo)
     end
     local c = proj.calc
     if c and c.ida and #c.ida > 0 then
@@ -732,13 +934,18 @@ function gerarScript(proj)
         if proj.cube and cid and c.doTemplo then
             add('say', '!cube ' .. cid.nome)
             add('delay', '4000')
-            for _, w in ipairs(c.doTemplo) do linhasWaypoint(L, w) end
+            for _, w in ipairs(c.doTemplo) do linhasWaypoint(L, w, nil, nativo) end
         else
-            for _, w in ipairs(c.ida) do linhasWaypoint(L, w) end
+            for _, w in ipairs(c.ida) do linhasWaypoint(L, w, nil, nativo) end
         end
         if proj.vender == 'book' then add('use', LOOT_BOOK) add('delay', '1500') end
         if c.npc then add('BuySupplies', c.npc.nome) end
-        for _, w in ipairs(c.volta or {}) do linhasWaypoint(L, w) end
+        -- segundo NPC (municao)
+        if c.ate2 and c.npc2 then
+            for _, w in ipairs(c.ate2) do linhasWaypoint(L, w, nil, nativo) end
+            add('BuySupplies', c.npc2.nome)
+        end
+        for _, w in ipairs(c.volta or {}) do linhasWaypoint(L, w, nil, nativo) end
         if proj.vender == 'book' then add('use', LOOT_BOOK) add('delay', '1000') end
         add('gotolabel', 'BRT_hunt')
     else
@@ -759,58 +966,50 @@ local function salvarProjeto(nome)
     return ok
 end
 
+local function usarVbot() return g_settings.getBoolean('brtUsarVbot', false) end
+
 local function salvarECarregar()
     local nome = nomeLimpo(janela.nome:getText())
     if nome == '' then msg(tr('Digite o nome do cavebot.')) return end
     if #P.wps < 2 then msg(tr('Gere os waypoints da hunt primeiro.')) return end
-    local bot = pastaBot()
-    if not bot then msg(tr('Nao achei a pasta do vBot. Ligue o bot no Assistente (Alt+B) e tente de novo.')) return end
-    local dir = '/bot/' .. bot .. '/cavebot_configs'
-    local arq = dir .. '/' .. nome .. '.cfg'
-    local L = gerarScript()
-    -- o arquivo antigo vai para backup; as configuracoes do CaveBot e dos supplies dele sao mantidas
-    if g_resources.fileExists(arq) then
-        local antigo = g_resources.readFileContents(arq) or ''
-        pcall(g_resources.writeFileContents, dir .. '/' .. nome .. '_backup.cfg', antigo)
-        for linhaAnt in antigo:gmatch('[^\r\n]+') do
-            if linhaAnt:sub(1, 7) == 'config:' or linhaAnt:sub(1, 11) == 'extensions:' then L[#L + 1] = linhaAnt end
-        end
+    if not salvarProjeto(nome) then msg(tr('Nao consegui salvar o projeto.')) return end
+    -- acoes para o cavebot do Assistente
+    local L = gerarScript(P, true)
+    local okJ, texto = pcall(json.encode, {acoes = L, proibidas = P.proibidas or {}, versao = 1})
+    if not okJ or not pcall(g_resources.writeFileContents, PASTA .. '/' .. nome .. '.acoes.json', texto) then
+        msg(tr('Nao consegui gravar o cavebot.')) return
     end
-    local ok = pcall(g_resources.writeFileContents, arq, table.concat(L, '\n') .. '\n')
-    if not ok then msg(tr('Nao consegui gravar o arquivo do CaveBot.')) return end
-    if not salvarProjeto(nome) then msg(tr('O cavebot foi gravado no vBot, mas o projeto do editor nao foi salvo.')) end
-    -- recarrega o bot para o arquivo aparecer e escolhe este cavebot na aba Cave
-    local trocou = false
-    local bp = modules.game_bot
-    pcall(function()
-        local atual = bp.contentsPanel.config:getCurrentOption().text
-        if atual ~= bot then bp.contentsPanel.config:setCurrentOption(bot) trocou = true else bp.refresh() end
-    end)
-    scheduleEvent(function()
-        local escolhido = false
-        pcall(function()
-            local function acha(w, d)
-                for _, c in ipairs(w:getChildren()) do
-                    if c:getClassName() == 'UIComboBox' and c:isOption(nome) then return c end
-                    if d < 10 then local r = acha(c, d + 1) if r then return r end end
-                end
+    -- vBot (so se ele estiver em uso no Assistente)
+    local extra = ''
+    local bot = usarVbot() and pastaBot()
+    if bot then
+        local dir = '/bot/' .. bot .. '/cavebot_configs'
+        local arq = dir .. '/' .. nome .. '.cfg'
+        local LV = gerarScript(P, false)
+        if g_resources.fileExists(arq) then
+            local antigo = g_resources.readFileContents(arq) or ''
+            pcall(g_resources.writeFileContents, dir .. '/' .. nome .. '_backup.cfg', antigo)
+            for linhaAnt in antigo:gmatch('[^\r\n]+') do
+                if linhaAnt:sub(1, 7) == 'config:' or linhaAnt:sub(1, 11) == 'extensions:' then LV[#LV + 1] = linhaAnt end
             end
-            for _, tab in ipairs(bp.contentsPanel.botTabs.tabs or {}) do
-                local combo = tab.tabPanel and acha(tab.tabPanel, 0)
-                if combo then combo:setCurrentOption(nome) escolhido = true break end
-            end
-        end)
-        if janela and not escolhido then
-            msg(string.format(('Salvo: %s no %s. No Assistente (Alt+B): ligue o bot e escolha "%s" na aba Cavebot.'), nome, bot, nome))
         end
-    end, 500)
-    msg(string.format(('Salvo: %s (%d linhas) no %s. No Assistente (Alt+B), aba Cavebot: ligue o CaveBot e confira os Supplies.'), nome, #L, bot)
-        .. (trocou and (' O bot trocou para o ' .. bot .. '.') or ''))
+        if pcall(g_resources.writeFileContents, arq, table.concat(LV, '\n') .. '\n') then extra = ' Tambem gravado no ' .. bot .. '.' end
+    end
+    -- ja deixa escolhido na aba Cavebot do Assistente
+    local A = modules.brt_assistente
+    pcall(function()
+        if A and A.cfg and A.cfg.cave then
+            A.cfg.cave.projeto = nome
+            A.salvarCfg()
+            if A.CAVE and A.CAVE.atualizar then A.CAVE.atualizar() end
+        end
+    end)
+    msg(string.format('Salvo: %s (%d passos). No Assistente (Alt+B), aba Cavebot: confira os supplies e ligue.%s', nome, #L, extra))
     atualizarConferencia()
 end
 
-local function carregarProjeto(nome)
-    local arq = PASTA .. '/' .. nome .. '.json'
+local function carregarProjeto(nome, arqCompleto)
+    local arq = arqCompleto or (PASTA .. '/' .. nome .. '.json')
     if not g_resources.fileExists(arq) then return false end
     local ok, dados = pcall(function() return json.decode(g_resources.readFileContents(arq)) end)
     if not ok or type(dados) ~= 'table' or type(dados.tracos) ~= 'table' or type(dados.wps) ~= 'table' then
@@ -840,6 +1039,14 @@ local function carregarProjeto(nome)
     local mw = {}
     for _, m in ipairs(type(np.mw) == 'table' and np.mw or {}) do if pos(m) then mw[#mw + 1] = {x = m.x, y = m.y, z = m.z} end end
     np.mw = mw
+    local prb = {}
+    for _, a in ipairs(type(np.proibidas) == 'table' and np.proibidas or {}) do
+        if tonumber(a.x1) and tonumber(a.x2) and tonumber(a.y1) and tonumber(a.y2) and tonumber(a.z) then
+            prb[#prb + 1] = {x1 = math.min(a.x1, a.x2), x2 = math.max(a.x1, a.x2), y1 = math.min(a.y1, a.y2), y2 = math.max(a.y1, a.y2), z = a.z}
+        end
+    end
+    np.proibidas = prb
+    np.municao = np.municao == true
     np.inicio = math.max(1, math.min(#wps, tonumber(np.inicio) or 1))
     np.calc = nil
     P = np
@@ -847,6 +1054,7 @@ local function carregarProjeto(nome)
     janela.nome:setText(nome)
     janela.cartaoHunt:recursiveGetChildById('espacamento'):setText(tostring(P.espaco or 5))
     janela.cartaoOpcoes:recursiveGetChildById('cube'):setChecked(P.cube == true)
+    janela.cartaoOpcoes:recursiveGetChildById('municao'):setChecked(P.municao == true)
     janela.cartaoOpcoes:recursiveGetChildById('vender'):setCurrentOptionByData(P.vender == 'nao' and 'nao' or 'book')
     local sel = P.refil
     janela.cartaoRefil.refil:setCurrentOptionByData(sel)
@@ -864,10 +1072,25 @@ local function listarSalvos()
     if g_resources.directoryExists(PASTA) then
         for _, f in ipairs(g_resources.listDirectoryFiles(PASTA, false, false)) do
             local n = f:match('^(.+)%.json$')
-            if n then r[#r + 1] = n end
+            if n and not n:match('%.acoes$') then r[#r + 1] = n end
         end
     end
     table.sort(r)
+    return r
+end
+
+-- rotas prontas: as que vem com o cliente (mods/brt_cavebot/prontas) e as salvas como pronta
+local function listarProntas()
+    local r = {}
+    for _, dir in ipairs({'/mods/brt_cavebot/prontas', PASTA .. '/prontas'}) do
+        if g_resources.directoryExists(dir) then
+            for _, f in ipairs(g_resources.listDirectoryFiles(dir, false, false)) do
+                local n = f:match('^(.+)%.json$')
+                if n then r[#r + 1] = {nome = n, arq = dir .. '/' .. f} end
+            end
+        end
+    end
+    table.sort(r, function(a, b) return a.nome < b.nome end)
     return r
 end
 
@@ -879,6 +1102,14 @@ local function janelaAbrir()
         it.nome = n
         it.onDoubleClick = function() carregarProjeto(n) w:destroy() end
     end
+    for _, pr in ipairs(listarProntas()) do
+        local it = g_ui.createWidget('CbAbrirItem', w.lista)
+        it:setText('[rota pronta] ' .. pr.nome)
+        it.nome = pr.nome
+        it.arq = pr.arq
+        it:setColor('#9fd0ff')
+        it.onDoubleClick = function() carregarProjeto(pr.nome, pr.arq) w:destroy() end
+    end
     if w.lista:getChildCount() == 0 then
         local it = g_ui.createWidget('CbAbrirItem', w.lista)
         it:setText(tr('(nenhum cavebot salvo aqui ainda)'))
@@ -886,7 +1117,7 @@ local function janelaAbrir()
     end
     w.abrirBtn.onClick = function()
         local f = w.lista:getFocusedChild()
-        if f and f.nome then carregarProjeto(f.nome) end
+        if f and f.nome then carregarProjeto(f.nome, f.arq) end
         w:destroy()
     end
     w:raise()
@@ -903,6 +1134,8 @@ local function atualizarBotoes()
     f.escadas:setOn(mostrarEscadas)
     f.escadas:setColor(mostrarEscadas and '#ffffff' or '#888888')
     f.legenda:setColor(mostrarLegenda and '#ffffff' or '#888888')
+    f.spawns:setColor(mostrarSpawns and '#ffd060' or '#888888')
+    f.refazer:setEnabled(#refazerPilha > 0)
     f.autoAndar:setText(autoAndar and tr('Andar auto: ligado') or tr('Andar auto: desligado'))
     f.autoAndar:setColor(autoAndar and '#7dff8a' or '#888888')
     janela.moldura.legendaPainel:setVisible(mostrarLegenda)
@@ -916,7 +1149,9 @@ local function atualizarBotoes()
         ajuda = autoAndar and tr('Esquerdo = riscar (a escada troca o andar) | direito no ponto = menu | roda = zoom')
             or tr('Esquerdo = riscar | direito no ponto = menu/arrastar | roda = zoom, Ctrl+roda = andar')
     elseif modo == 'apagar' then
-        ajuda = tr('Esquerdo = apagar onde passar | roda = zoom, Ctrl+roda = andar')
+        ajuda = tr('Esquerdo = apagar onde passar (tambem areas proibidas) | roda = zoom, Ctrl+roda = andar')
+    elseif modo == 'proibir' then
+        ajuda = tr('Arraste um retangulo = area proibida (o cavebot nao entra, os Alvos nao atacam la)')
     else
         ajuda = tr('Arraste o mapa | direito no ponto = menu | roda = zoom, Ctrl+roda = andar')
     end
@@ -961,6 +1196,10 @@ local function configurarMapa()
                 apagando = true
                 apagarEm(tp)
                 return true
+            elseif modo == 'proibir' then
+                proibindo = {x1 = tp.x, y1 = tp.y, x2 = tp.x, y2 = tp.y, z = tp.z}
+                pedirRedesenho()
+                return true
             end
             return UIMinimap.onMousePress(self, pos, button)
         elseif button == MouseRightButton then
@@ -976,6 +1215,7 @@ local function configurarMapa()
         local tp = self:getTilePosition(pos)
         if tp then janela.moldura.coordenada:setText(string.format('%d, %d, %d', tp.x, tp.y, tp.z)) end
         if riscando and tp then adicionarPonto(tp) pedirRedesenho() return true end
+        if proibindo and tp and tp.z == proibindo.z then proibindo.x2, proibindo.y2 = tp.x, tp.y pedirRedesenho() return true end
         if apagando and tp then apagarEm(tp) return true end
         if arrastando and tp then
             local w = P.wps[arrastando.i]
@@ -990,6 +1230,18 @@ local function configurarMapa()
         return false
     end
     mapa.onMouseRelease = function(self, pos, button)
+        if proibindo then
+            local a = proibindo
+            proibindo = nil
+            guardarDesfazer()
+            P.proibidas = P.proibidas or {}
+            table.insert(P.proibidas, {x1 = math.min(a.x1, a.x2), x2 = math.max(a.x1, a.x2), y1 = math.min(a.y1, a.y2), y2 = math.max(a.y1, a.y2), z = a.z})
+            validarWaypoints()
+            redesenhar()
+            atualizarConferencia()
+            msg('Area proibida marcada (o cavebot nao entra e os Alvos nao atacam la). Apague no modo apagar.')
+            return true
+        end
         if riscando then
             riscando = false
             chegada = nil
@@ -1052,9 +1304,10 @@ local function criarJanela()
     janela.cartaoConferencia.salvar = janela.cartaoConferencia:getChildById('salvar')
     mapa = janela.moldura.mapa
     P = P or novoProjeto()
+    P.proibidas = P.proibidas or {}
     local f = janela.ferramentas
     -- botoes da segunda linha da barra ficam acessiveis pelo mesmo nome
-    for _, id in ipairs({'escadas', 'legenda', 'subir', 'andar', 'descer'}) do f[id] = janela:recursiveGetChildById(id) end
+    for _, id in ipairs({'escadas', 'legenda', 'subir', 'andar', 'descer', 'spawns', 'hunts'}) do f[id] = janela:recursiveGetChildById(id) end
     f.riscando.onClick = function()
         for i, t in ipairs(TRECHOS) do if t == trecho then trecho = TRECHOS[i % #TRECHOS + 1] break end end
         if trecho ~= 'hunt' and P.refil ~= 'manual' then
@@ -1067,18 +1320,45 @@ local function criarJanela()
         modoMW = false
         atualizarBotoes()
     end
-    f.desfazer.onClick = function()
+    f.refazer.onClick = function()
         if riscando or apagando or arrastando then return end
-        local ult = table.remove(desfazerPilha)
-        if not ult then msg(tr('Nada para desfazer.')) return end
-        local ok, d = pcall(json.decode, ult)
+        local prox = table.remove(refazerPilha)
+        if not prox then msg(tr('Nada para refazer.')) return end
+        local atual = estadoAtual()
+        if atual then desfazerPilha[#desfazerPilha + 1] = atual end
+        local ok, d = pcall(json.decode, prox)
         if ok and type(d) == 'table' then
             P = d
             P.calc = nil
+            P.proibidas = P.proibidas or {}
             validarWaypoints()
             redesenhar()
             calcularRefil()
         end
+        atualizarBotoes()
+    end
+    f.spawns.onClick = function()
+        mostrarSpawns = not mostrarSpawns
+        if mostrarSpawns and not dadosSpawns() then mostrarSpawns = false msg('Sem dados de spawns (dados_spawns.lua).') end
+        atualizarBotoes() redesenhar()
+    end
+    f.hunts.onClick = function() janelaHunts() end
+    f.desfazer.onClick = function()
+        if riscando or apagando or arrastando then return end
+        local ult = table.remove(desfazerPilha)
+        if not ult then msg(tr('Nada para desfazer.')) return end
+        local atual = estadoAtual()
+        if atual then refazerPilha[#refazerPilha + 1] = atual end
+        local ok, d = pcall(json.decode, ult)
+        if ok and type(d) == 'table' then
+            P = d
+            P.calc = nil
+            P.proibidas = P.proibidas or {}
+            validarWaypoints()
+            redesenhar()
+            calcularRefil()
+        end
+        atualizarBotoes()
     end
     f.emMim.onClick = function()
         local pl = g_game.getLocalPlayer()
@@ -1107,12 +1387,25 @@ local function criarJanela()
     janela.fechar.onClick = fechar
     -- Ctrl+Z desfaz (so com a janela do editor em foco)
     g_keyboard.bindKeyDown('Ctrl+Z', function() if janela and janela:isVisible() then f.desfazer.onClick() end end, janela)
+    g_keyboard.bindKeyDown('Ctrl+Y', function() if janela and janela:isVisible() then f.refazer.onClick() end end, janela)
     g_keyboard.bindKeyDown('Escape', function() if janela and janela:isVisible() then fechar() end end, janela)
     janela.nome.onTextChange = function() atualizarConferencia() end
 
     local ch = janela.cartaoHunt
     ch:recursiveGetChildById('espacamento'):setText(tostring(P.espaco))
     ch:recursiveGetChildById('gerar').onClick = gerarWaypoints
+    ch:recursiveGetChildById('testar').onClick = function() testarRota() end
+    ch:recursiveGetChildById('pronta').onClick = function()
+        local nome = nomeLimpo(janela.nome:getText())
+        if nome == '' or #P.wps < 2 then msg('Digite o nome e gere os waypoints antes.') return end
+        if not g_resources.directoryExists(PASTA .. '/prontas') then pcall(g_resources.makeDir, PASTA .. '/prontas') end
+        local copiaP = {}
+        for k, v in pairs(P) do if k ~= 'calc' then copiaP[k] = v end end
+        local ok, texto = pcall(json.encode, copiaP)
+        if ok and pcall(g_resources.writeFileContents, PASTA .. '/prontas/' .. nome .. '.json', texto) then
+            msg('Rota pronta salva: ' .. g_resources.getWriteDir() .. 'brt_cavebot/prontas/' .. nome .. '.json (copie para mods/brt_cavebot/prontas no cliente para todos terem).')
+        end
+    end
     ch:recursiveGetChildById('magicWall').onClick = function() modoMW = not modoMW atualizarBotoes() end
     ch:recursiveGetChildById('limpar').onClick = function()
         guardarDesfazer()
@@ -1132,6 +1425,12 @@ local function criarJanela()
     vender:addOption(tr('Loot seller book'), 'book')
     vender:addOption(tr('Nao vender'), 'nao')
     vender.onOptionChange = function(_, _, data) P.vender = data atualizarConferencia() end
+    local mun = janela.cartaoOpcoes:recursiveGetChildById('municao')
+    mun.onCheckChange = function(_, v)
+        if P.municao == v then return end
+        P.municao = v
+        calcularRefil()
+    end
     local cube = janela.cartaoOpcoes:recursiveGetChildById('cube')
     cube.onCheckChange = function(_, v)
         P.cube = v
@@ -1155,7 +1454,7 @@ end
 local voltarAoBot = false
 
 -- origem = 'bot' quando aberto pelo Assistente: ao fechar, volta para a aba Cavebot dele
-function abrir(origem)
+function abrir(origem, projeto)
     if not g_game.isOnline() then return end
     voltarAoBot = (origem == 'bot')
     if not janela then criarJanela() end
@@ -1170,9 +1469,18 @@ function abrir(origem)
     end
     redesenhar()
     if botao then botao:setOn(true) end
+    if projeto and projeto ~= '' and (not P or P.nome ~= projeto) then carregarProjeto(projeto) end
+    -- cavebot do Assistente rodando: redesenha 1x por segundo para mostrar onde o personagem esta
+    if eventoAoVivo then removeEvent(eventoAoVivo) end
+    eventoAoVivo = cycleEvent(function()
+        if not janela or not janela:isVisible() then return end
+        local cave = modules.brt_assistente and modules.brt_assistente.CAVE
+        if cave and cave.ligado and cave.ligado() and not riscando and not apagando and not proibindo then redesenhar() end
+    end, 1000)
 end
 
 function fechar()
+    if eventoAoVivo then removeEvent(eventoAoVivo) eventoAoVivo = nil end
     local estavaAberta = janela and janela:isVisible()
     if janela then janela:hide() end
     CAMINHO.cancelar()
@@ -1189,6 +1497,8 @@ function alternar()
 end
 
 local function destruirJanela()
+    if eventoAoVivo then removeEvent(eventoAoVivo) eventoAoVivo = nil end
+    proibindo = nil
     CAMINHO.cancelar()
     if eventoRedesenho then removeEvent(eventoRedesenho) eventoRedesenho = nil end
     if eventoEscadas then removeEvent(eventoEscadas) eventoEscadas = nil end
@@ -1200,6 +1510,181 @@ end
 
 local function aoSair()
     destruirJanela()
+end
+
+---------------------------------------------------------------- testar rota
+function testarRota()
+    if #P.wps < 2 then msg('Gere os waypoints primeiro.') return end
+    CAMINHO.carregar()
+    validarWaypoints()
+    local total, semCaminho = 0, 0
+    local n = #P.wps
+    for i = 1, n do
+        local a, b = P.wps[i], P.wps[i % n + 1]
+        if a.z == b.z then
+            local dirs = (not a.teleporte) and CAMINHO.caminhar(a, b)
+            if dirs then total = total + #dirs
+            elseif not a.teleporte and not a.acao then semCaminho = semCaminho + 1 total = total + dist(a, b) end
+        else
+            total = total + 1
+        end
+    end
+    local refil = 0
+    for _, l in ipairs({(P.calc and P.calc.ida) or {}, (P.calc and P.calc.volta) or {}, (P.calc and P.calc.ate2) or {}}) do
+        for i = 2, #l do refil = refil + dist(l[i - 1], l[i]) end
+    end
+    local player = g_game.getLocalPlayer()
+    local vel = player and player:getSpeed() or 220
+    -- tempo aproximado por sqm no 8.60 (chao comum) e uma folga de 60% para lutar/lootear
+    local msPorSqm = math.max(120, 1000 * 150 / math.max(vel, 50))
+    local minutos = total * msPorSqm / 60000
+    local txt = string.format('Volta da hunt: ~%d sqm, ~%.1f min andando (~%.1f min com as lutas). Refil (ida+volta): ~%d sqm, ~%.1f min.',
+        total, minutos, minutos * 1.6, refil, refil * msPorSqm / 60000)
+    if semCaminho > 0 then txt = txt .. string.format(' ATENCAO: %d trecho(s) sem caminho (em vermelho no mapa).', semCaminho) end
+    redesenhar()
+    atualizarConferencia()
+    msg(txt)
+end
+
+---------------------------------------------------------------- sugerir hunts (pelos spawns do servidor)
+local regioes
+local function montarRegioes()
+    if regioes then return regioes end
+    if not dadosSpawns() then return nil end
+    local agrup = {}
+    local TAM = 40
+    for z, blocos in pairs(spawnsPorBloco) do
+        for _, lista in pairs(blocos) do
+            for _, sp in ipairs(lista) do
+                local k = z .. ':' .. math.floor(sp.x / TAM) .. ':' .. math.floor(sp.y / TAM)
+                local r = agrup[k]
+                if not r then
+                    r = {z = z, sx = 0, sy = 0, n = 0, mons = {}, exp = 0, hpMax = 0}
+                    agrup[k] = r
+                end
+                for _, m in ipairs(sp.mons) do
+                    local inf = infoMonstro(m[1])
+                    r.mons[m[1]] = (r.mons[m[1]] or 0) + m[2]
+                    r.n = r.n + m[2]
+                    r.sx, r.sy = r.sx + sp.x * m[2], r.sy + sp.y * m[2]
+                    if inf then
+                        r.exp = r.exp + inf[1] * m[2]
+                        r.hpMax = math.max(r.hpMax, inf[2])
+                    end
+                end
+            end
+        end
+    end
+    regioes = {}
+    for _, r in pairs(agrup) do
+        if r.n >= 4 and r.exp > 0 then
+            r.x, r.y = math.floor(r.sx / r.n), math.floor(r.sy / r.n)
+            -- level sugerido (estimativa): pelo monstro mais forte da area
+            r.lvl = math.max(8, math.floor(r.hpMax / 22))
+            local lista = {}
+            for nome, q in pairs(r.mons) do lista[#lista + 1] = {nome, q} end
+            table.sort(lista, function(a, b) return a[2] > b[2] end)
+            r.lista = lista
+            local cid, md = '', nil
+            for _, c in ipairs(BRTCB_DADOS.cidades or {}) do
+                local d = dist(c, r) + math.abs(c.z - r.z) * 30
+                if not md or d < md then cid, md = c.nome, d end
+            end
+            r.cidade = (md and md < 400) and cid or ''
+            regioes[#regioes + 1] = r
+        end
+    end
+    return regioes
+end
+
+local janelaH
+function janelaHunts()
+    if janelaH and not janelaH:isDestroyed() then janelaH:destroy() janelaH = nil return end
+    local rs = montarRegioes()
+    if not rs then msg('Sem dados de spawns.') return end
+    janelaH = g_ui.createWidget('MainWindow', rootWidget)
+    janelaH:setText('Sugerir hunts (spawns do servidor)')
+    janelaH:setSize({width = 620, height = 460})
+    local lb = g_ui.createWidget('Label', janelaH)
+    lb:setText('Monstro:') lb:setFont('verdana-11px-rounded') lb:setTextAutoResize(true)
+    lb:addAnchor(AnchorTop, 'parent', AnchorTop) lb:addAnchor(AnchorLeft, 'parent', AnchorLeft) lb:setMarginTop(4)
+    local busca = g_ui.createWidget('TextEdit', janelaH)
+    busca:setWidth(160)
+    busca:addAnchor(AnchorVerticalCenter, 'prev', AnchorVerticalCenter) busca:addAnchor(AnchorLeft, 'prev', AnchorRight) busca:setMarginLeft(6)
+    local lb2 = g_ui.createWidget('Label', janelaH)
+    lb2:setText('Seu level:') lb2:setFont('verdana-11px-rounded') lb2:setTextAutoResize(true)
+    lb2:addAnchor(AnchorVerticalCenter, 'prev', AnchorVerticalCenter) lb2:addAnchor(AnchorLeft, 'prev', AnchorRight) lb2:setMarginLeft(12)
+    local nivel = g_ui.createWidget('TextEdit', janelaH)
+    nivel:setWidth(50)
+    local pl = g_game.getLocalPlayer()
+    nivel:setText(tostring(pl and pl:getLevel() or 8))
+    nivel:addAnchor(AnchorVerticalCenter, 'prev', AnchorVerticalCenter) nivel:addAnchor(AnchorLeft, 'prev', AnchorRight) nivel:setMarginLeft(6)
+    local moldura = g_ui.createWidget('Panel', janelaH)
+    moldura:addAnchor(AnchorTop, 'parent', AnchorTop) moldura:setMarginTop(30)
+    moldura:addAnchor(AnchorLeft, 'parent', AnchorLeft) moldura:addAnchor(AnchorRight, 'parent', AnchorRight)
+    moldura:addAnchor(AnchorBottom, 'parent', AnchorBottom) moldura:setMarginBottom(26)
+    moldura:setBackgroundColor('#00000055')
+    local lista = g_ui.createWidget('ScrollablePanel', moldura)
+    lista:fill('parent') lista:setMarginRight(14)
+    local lay = UIVerticalLayout.create(lista) lay:setSpacing(2) lista:setLayout(lay)
+    local barra = g_ui.createWidget('VerticalScrollBar', moldura)
+    barra:addAnchor(AnchorTop, 'parent', AnchorTop) barra:addAnchor(AnchorBottom, 'parent', AnchorBottom) barra:addAnchor(AnchorRight, 'parent', AnchorRight)
+    barra:setStep(30) barra.pixelsScroll = true
+    lista:setVerticalScrollBar(barra)
+    local rod = g_ui.createWidget('Label', janelaH)
+    rod:setFont('verdana-11px-rounded') rod:setColor('#8a8a8a')
+    rod:setText('Clique numa area para ver no mapa. Level sugerido e uma estimativa pelo monstro mais forte.')
+    rod:addAnchor(AnchorBottom, 'parent', AnchorBottom) rod:addAnchor(AnchorLeft, 'parent', AnchorLeft) rod:addAnchor(AnchorRight, 'parent', AnchorRight)
+    local fechar = g_ui.createWidget('Button', janelaH)
+    fechar:setText('Fechar') fechar:setWidth(70)
+    fechar:addAnchor(AnchorTop, 'parent', AnchorTop) fechar:addAnchor(AnchorRight, 'parent', AnchorRight)
+    fechar.onClick = function() janelaH:destroy() janelaH = nil end
+    local function preencher()
+        lista:destroyChildren()
+        local filtro = busca:getText():lower()
+        local lv = tonumber(nivel:getText()) or 999
+        local sel = {}
+        for _, r in ipairs(rs) do
+            local ok = r.lvl <= lv + 20 and r.lvl >= lv * 0.4
+            if filtro ~= '' then
+                ok = false
+                for nome in pairs(r.mons) do if nome:lower():find(filtro, 1, true) then ok = true break end end
+            end
+            if ok then sel[#sel + 1] = r end
+        end
+        table.sort(sel, function(a, b) return a.exp > b.exp end)
+        for i = 1, math.min(80, #sel) do
+            local r = sel[i]
+            local partes = {}
+            for k = 1, math.min(4, #r.lista) do partes[#partes + 1] = r.lista[k][2] .. 'x ' .. r.lista[k][1] end
+            local l = g_ui.createWidget('Label', lista)
+            l:setFont('verdana-11px-rounded')
+            l:setHeight(30)
+            l:setTextWrap(true)
+            l:setPhantom(false)
+            l:setText(string.format('%s  (%d, %d, %d) - level ~%d - %d xp por volta\n%s', r.cidade ~= '' and r.cidade or 'fora de cidade',
+                r.x, r.y, r.z, r.lvl, r.exp, table.concat(partes, ', ')))
+            l:setColor(i % 2 == 0 and '#d8d8d8' or '#ffffff')
+            l:setBackgroundColor(i % 2 == 0 and '#ffffff08' or '#00000000')
+            l.onClick = function()
+                if not janela or not janela:isVisible() then abrir() end
+                mapa:setCameraPosition({x = r.x, y = r.y, z = r.z})
+                mostrarSpawns = true
+                atualizarBotoes()
+                redesenhar()
+                janela:raise()
+            end
+        end
+        if #sel == 0 then
+            local l = g_ui.createWidget('Label', lista)
+            l:setText('Nenhuma area com esse filtro.') l:setFont('verdana-11px-rounded')
+        end
+    end
+    busca.onTextChange = preencher
+    nivel.onTextChange = preencher
+    preencher()
+    janelaH:raise()
+    janelaH:focus()
 end
 
 function init()

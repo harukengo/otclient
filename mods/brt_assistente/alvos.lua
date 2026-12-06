@@ -1,0 +1,432 @@
+-- BRTibia Assistente - Alvos (escolher e atacar monstros) e Loot (abrir corpos e pegar itens)
+-- Roda no motor unico. O cavebot espera enquanto ALVOS.ocupado() (tem alvo ou corpo para lootear).
+
+ALVOS = {}
+
+local GOLD = {[3031] = 1, [3035] = 100, [3043] = 10000}   -- gold, platinum e crystal coin (ids do cliente)
+local MODOS = {{'Perseguir o alvo', 'perseguir'}, {'Manter distancia', 'distancia'}, {'Ficar parado', 'parado'}}
+
+local alvo                 -- criatura atacada agora
+local ultimoAttack = 0
+local ultimoPasso = 0
+local mortos = {}          -- {nome, pos, t}: monstros atacados que morreram (esperando a msg de loot)
+local corpos = {}          -- fila de corpos para abrir {pos, nome, t}
+local lootAtual            -- {pos, t, aberto, cont, ultimoMove}
+local painel
+
+local function C()
+    local c = cfg and cfg.alvos
+    if not c then return nil end
+    return c
+end
+
+function ALVOS.padrao()
+    return {ligado = false, todos = true, modo = 'perseguir', distancia = 3, lista = {}, ataques = {},
+        loot = {ligado = true, valorMin = 100, gold = true, ids = ''}}
+end
+
+-- areas proibidas do cavebot atual (nao ataca nem vai atras de monstro la dentro)
+ALVOS.proibidas = {}
+local function proibido(pos)
+    for _, a in ipairs(ALVOS.proibidas) do
+        if pos.z == a.z and pos.x >= a.x1 and pos.x <= a.x2 and pos.y >= a.y1 and pos.y <= a.y2 then return true end
+    end
+    return false
+end
+
+local function prioridadeDe(c, nome)
+    nome = nome:lower()
+    for _, e in ipairs(c.lista) do
+        if e.nome:lower() == nome then
+            if e.prio == 0 then return nil end      -- 0 = ignorar
+            return e.prio
+        end
+    end
+    return c.todos and 9 or nil
+end
+
+local function alcancavel(de, para)
+    if MOTOR.dist(de, para) <= 1 then return true end
+    local ok, dirs, res = pcall(g_map.findPath, de, para, 600, 16)   -- 16 = ignora criaturas no caminho
+    return ok and (res == 0 or (type(dirs) == 'table' and #dirs > 0))
+end
+
+local function escolher(player, c)
+    local pp = player:getPosition()
+    local melhor, mPeso
+    for _, cr in ipairs(g_map.getSpectatorsInRange(pp, false, 7, 6)) do
+        if cr:isMonster() and not cr:isDead() and cr:getHealthPercent() > 0 then
+            local p = cr:getPosition()
+            if p.z == pp.z and not proibido(p) then
+                local prio = prioridadeDe(c, cr:getName())
+                if prio then
+                    local d = MOTOR.dist(pp, p)
+                    local peso = prio * 1000 + d * 10 + cr:getHealthPercent() / 20
+                    if (not mPeso or peso < mPeso) and alcancavel(pp, p) then melhor, mPeso = cr, peso end
+                end
+            end
+        end
+    end
+    return melhor
+end
+
+local function monstrosPerto(pos, raio)
+    local n = 0
+    for _, cr in ipairs(g_map.getSpectatorsInRange(pos, false, raio, raio)) do
+        if cr:isMonster() and not cr:isDead() and cr:getHealthPercent() > 0 and cr:getPosition().z == pos.z then n = n + 1 end
+    end
+    return n
+end
+
+-- magias e runas de ataque configuradas (na ordem da lista)
+local function atacarComRegras(player, c)
+    if not alvo or player:hasState(PlayerStates.Pz) then return end
+    local pp = player:getPosition()
+    for _, r in ipairs(c.ataques) do
+        if r.ativo ~= false then
+            local grupo = r.tipo == 'runa' and 'runa' or 'magia'
+            if MOTOR.livre(grupo) then
+                local n = monstrosPerto(pp, tonumber(r.raio) or 1)
+                local d = MOTOR.dist(pp, alvo:getPosition())
+                local ok = n >= (tonumber(r.min) or 1) and d <= (r.tipo == 'runa' and 7 or (tonumber(r.alcance) or 7))
+                if ok and r.tipo == 'magia' then
+                    local s = Spells and Spells.getSpellByWords and Spells.getSpellByWords(r.w)
+                    if s and ((s.mana or 0) > player:getMana() or (s.level or 0) > player:getLevel()) then ok = false end
+                end
+                if ok and r.tipo == 'runa' and not g_game.findPlayerItem(tonumber(r.id), -1) then ok = false end
+                if ok and MOTOR.reservar(grupo) then
+                    if r.tipo == 'runa' then g_game.useInventoryItemWith(tonumber(r.id), alvo)
+                    else g_game.talk(r.w) end
+                    return
+                end
+            end
+        end
+    end
+end
+
+-- manter distancia (paladino/mago): anda para um sqm livre mais longe do alvo
+local function manterDistancia(player, c)
+    if not alvo or player:isWalking() then return end
+    local t = MOTOR.agora()
+    if t - ultimoPasso < 600 then return end
+    local pp, ap = player:getPosition(), alvo:getPosition()
+    local quer = UIX.numero(c.distancia, 3, 1, 6)
+    local d = MOTOR.dist(pp, ap)
+    if d >= quer and d <= quer + 2 then return end
+    local melhor, mNota
+    for dx = -2, 2 do
+        for dy = -2, 2 do
+            local p = {x = pp.x + dx, y = pp.y + dy, z = pp.z}
+            local tile = g_map.getTile(p)
+            if tile and tile:isWalkable() and not proibido(p) then
+                local nd = MOTOR.dist(p, ap)
+                local nota = -math.abs(nd - quer) * 10 - MOTOR.dist(p, pp)
+                if (not mNota or nota > mNota) and alcancavel(pp, p) then melhor, mNota = p, nota end
+            end
+        end
+    end
+    if melhor and (melhor.x ~= pp.x or melhor.y ~= pp.y) then
+        ultimoPasso = t
+        player:autoWalk(melhor)
+    end
+end
+
+---------------------------------------------------------------- loot
+local function valeAPena(it, c)
+    local id = it:getId()
+    if GOLD[id] then return c.loot.gold ~= false end
+    local extra = ',' .. (c.loot.ids or ''):gsub('%s', '') .. ','
+    if extra:find(',' .. id .. ',', 1, true) then return true end
+    local preco = BRT_PRECOS and BRT_PRECOS[id]
+    return preco ~= nil and preco >= (tonumber(c.loot.valorMin) or 100)
+end
+
+-- bag de destino: a ultima aberta (que nao seja o corpo) com espaco
+local function destino(corpo)
+    local melhor
+    for _, cont in pairs(g_game.getContainers()) do
+        if cont ~= corpo and cont:getItemsCount() < cont:getCapacity() then
+            local ci = cont:getContainerItem()
+            local p = ci and ci:getPosition()
+            -- container no chao (outro corpo) nao serve
+            if not (p and p.x ~= 65535) and (not melhor or cont:getId() > melhor:getId()) then melhor = cont end
+        end
+    end
+    return melhor
+end
+
+local function acharCorpoAberto(pos)
+    for _, cont in pairs(g_game.getContainers()) do
+        local ci = cont:getContainerItem()
+        local p = ci and ci:getPosition()
+        if p and p.x == pos.x and p.y == pos.y and p.z == pos.z then return cont end
+    end
+    return nil
+end
+
+local function terminarLoot()
+    if lootAtual and lootAtual.cont then pcall(g_game.close, lootAtual.cont) end
+    lootAtual = nil
+end
+
+local function tickLoot(player, c)
+    local t = MOTOR.agora()
+    if not lootAtual then
+        while corpos[1] and t - corpos[1].t > 60000 do table.remove(corpos, 1) end
+        local cp = table.remove(corpos, 1)
+        if not cp then return end
+        lootAtual = {pos = cp.pos, t = t, nome = cp.nome}
+    end
+    local L = lootAtual
+    if t - L.t > 10000 then terminarLoot() return end
+    local pp = player:getPosition()
+    if pp.z ~= L.pos.z then terminarLoot() return end
+    if MOTOR.dist(pp, L.pos) > 1 then
+        if not player:isWalking() and t - ultimoPasso > 800 then
+            ultimoPasso = t
+            player:autoWalk(L.pos)
+        end
+        return
+    end
+    if not L.cont then
+        L.cont = acharCorpoAberto(L.pos)
+        if not L.cont and (not L.abriu or t - L.abriu > 1500) then
+            local tile = g_map.getTile(L.pos)
+            local coisa = tile and tile:getTopUseThing()
+            if not coisa or not coisa:isContainer() then terminarLoot() return end
+            L.abriu = t
+            g_game.open(coisa, nil)
+        end
+        return
+    end
+    if L.cont:isClosed() then lootAtual = nil return end
+    if t - (L.ultimoMove or 0) < 250 then return end
+    for _, it in ipairs(L.cont:getItems()) do
+        if valeAPena(it, c) then
+            local dest = destino(L.cont)
+            if not dest then
+                if modules.game_textmessage then modules.game_textmessage.displayFailureMessage('[Assistente] Loot: sem espaco nas bags abertas.') end
+                terminarLoot()
+                return
+            end
+            L.ultimoMove = t
+            g_game.move(it, dest:getSlotPosition(dest:getItemsCount()), it:getCount())
+            return
+        end
+    end
+    terminarLoot()
+end
+
+-- mensagem de loot do servidor: "Loot of a dragon: ..."
+-- o servidor manda "Loot of ..." no canal Loot (ou no Server Log): ouve os dois
+local aoTexto
+local function aoFalarLoot(nome, nivel, modo, texto) if type(texto) == 'string' and texto:find('^Loot of') then aoTexto(modo, texto) end end
+aoTexto = function(mode, texto)
+    local c = C()
+    if not c or not c.ligado or not c.loot.ligado or type(texto) ~= 'string' then return end
+    local primeira = texto:match('^[^\n]*')
+    local nome, resto = primeira:match('^Loot of an? ([^:]+): (.*)$')
+    if not nome then nome, resto = primeira:match('^Loot of ([^:]+): (.*)$') end
+    if not nome then return end
+    if resto:match('^nothing') then return end
+    local t = MOTOR.agora()
+    for i = #mortos, 1, -1 do
+        local m = mortos[i]
+        if t - m.t < 4000 and m.nome:lower() == nome:lower() then
+            table.remove(mortos, i)
+            corpos[#corpos + 1] = {pos = m.pos, nome = m.nome, t = t}
+            return
+        end
+    end
+end
+
+---------------------------------------------------------------- tique
+function ALVOS.ocupado()
+    return (alvo ~= nil and not alvo:isDead()) or lootAtual ~= nil or #corpos > 0
+end
+
+function ALVOS.alvo() return alvo end
+
+local function tick(player, pausado)
+    local c = C()
+    if not c or not c.ligado or pausado or player:getHealth() <= 0 then
+        alvo = nil
+        return
+    end
+    -- alvo morreu: guarda onde ficou o corpo
+    if alvo then
+        if alvo:isDead() or alvo:getHealthPercent() <= 0 or alvo:isRemoved() then
+            mortos[#mortos + 1] = {nome = alvo:getName(), pos = alvo:getPosition(), t = MOTOR.agora()}
+            if #mortos > 10 then table.remove(mortos, 1) end
+            alvo = nil
+        end
+    end
+    local t = MOTOR.agora()
+    local novo = escolher(player, c)
+    if novo then
+        local atual = g_game.getAttackingCreature()
+        if (not atual or atual:getId() ~= novo:getId()) and t - ultimoAttack > 500 then
+            ultimoAttack = t
+            g_game.attack(novo)
+        end
+        alvo = novo
+        local chase = c.modo == 'perseguir' and ChaseOpponent or DontChase
+        if g_game.getChaseMode() ~= chase then g_game.setChaseMode(chase) end
+        if c.modo == 'distancia' then manterDistancia(player, c) end
+        atacarComRegras(player, c)
+        return
+    end
+    alvo = nil
+    if c.loot.ligado then tickLoot(player, c) end
+end
+
+---------------------------------------------------------------- aba Alvos
+local montar
+
+local function linhaMonstro(lista, e)
+    local l = UIX.linha(lista, 22)
+    UIX.texto(l, e.nome, '#e0e0e0', 200)
+    UIX.combo(l, {{'Prioridade 1 (primeiro)', 1}, {'Prioridade 2', 2}, {'Prioridade 3', 3}, {'Prioridade 4', 4},
+        {'Prioridade 5 (por ultimo)', 5}, {'Ignorar', 0}}, e.prio, function(v) e.prio = v salvarCfg() end, 170)
+    UIX.botao(l, 'x', function()
+        for i, x in ipairs(C().lista) do if x == e then table.remove(C().lista, i) break end end
+        salvarCfg() montar()
+    end, 22)
+end
+
+local function linhaAtaque(lista, r)
+    local l = UIX.linha(lista, 22)
+    UIX.check(l, '', r.ativo ~= false, function(v) r.ativo = v salvarCfg() end, 18)
+    local nome = r.tipo == 'runa' and ('Runa: ' .. (r.nome or tostring(r.id))) or ('Magia: ' .. (r.nome or r.w) .. ' (' .. tostring(r.w) .. ')')
+    UIX.texto(l, nome, r.tipo == 'runa' and '#c8a8ff' or '#ff9f7f', 300)
+    UIX.combo(l, {{'com 1+ monstro', 1}, {'com 2+ monstros', 2}, {'com 3+ monstros', 3}, {'com 4+ monstros', 4}, {'com 5+ monstros', 5}},
+        tonumber(r.min) or 1, function(v) r.min = v salvarCfg() end, 140)
+    UIX.combo(l, {{'perto de mim (1 sqm)', 1}, {'ate 3 sqm', 3}, {'ate 5 sqm', 5}, {'na tela (7 sqm)', 7}},
+        tonumber(r.raio) or 1, function(v) r.raio = v salvarCfg() end, 150)
+    UIX.botao(l, 'x', function()
+        for i, x in ipairs(C().ataques) do if x == r then table.remove(C().ataques, i) break end end
+        salvarCfg() montar()
+    end, 22)
+end
+
+local function menuAtaques()
+    local itens = {}
+    local magias = {}
+    for _, s in pairs((SpellInfo and SpellInfo.Default) or {}) do
+        if s.brtCategoria == 'ataque' then magias[#magias + 1] = s end
+    end
+    table.sort(magias, function(a, b) return (a.level or 0) < (b.level or 0) end)
+    for _, s in ipairs(magias) do
+        itens[#itens + 1] = {string.format('Magia: %s (%s) lv %d, %d mana', s.name, s.words, s.level or 0, s.mana or 0), function()
+            table.insert(C().ataques, {tipo = 'magia', w = s.words, nome = s.name, min = 1, raio = (s.words:find('mas') or s.words == 'exori' or s.words:find('gran$')) and 1 or 7, ativo = true})
+            salvarCfg() montar()
+        end}
+    end
+    itens[#itens + 1] = '-'
+    local runas = {}
+    for id, r in pairs(SpellRunesData or {}) do if r.group == 1 then runas[#runas + 1] = {id = id, nome = r.name} end end
+    table.sort(runas, function(a, b) return a.nome < b.nome end)
+    for _, r in ipairs(runas) do
+        itens[#itens + 1] = {'Runa: ' .. r.nome, function()
+            table.insert(C().ataques, {tipo = 'runa', id = r.id, nome = r.nome, min = 1, raio = 7, ativo = true})
+            salvarCfg() montar()
+        end}
+    end
+    UIX.menu(itens)
+end
+
+montar = function()
+    if not painel then return end
+    painel:destroyChildren()
+    local c = C()
+    if not c then return end
+    local col = UIX.coluna(painel)
+    col:fill('parent')
+    local l1 = UIX.linha(col, 24)
+    UIX.check(l1, 'Alvos ligado (atacar sozinho)', c.ligado, function(v) c.ligado = v salvarCfg() if ALVOS.aoMudar then ALVOS.aoMudar() end end, 230)
+    UIX.combo(l1, MODOS, c.modo, function(v) c.modo = v salvarCfg() end, 150)
+    UIX.texto(l1, 'distancia:')
+    UIX.edit(l1, tostring(c.distancia or 3), 30, function(t) c.distancia = UIX.numero(t, 3, 1, 6) salvarCfg() end)
+    UIX.check(l1, 'Atacar qualquer monstro (alem da lista)', c.todos, function(v) c.todos = v salvarCfg() end, 280)
+
+    UIX.titulo(col, 'Monstros (prioridade 1 e atacado primeiro; "Ignorar" nunca ataca)')
+    local lm = UIX.lista(col, 120)
+    for _, e in ipairs(c.lista) do linhaMonstro(lm, e) end
+    local l2 = UIX.linha(col, 22)
+    local nomeEdit = UIX.edit(l2, '', 180)
+    UIX.botao(l2, 'Adicionar', function()
+        local n = nomeEdit:getText():gsub('^%s+', ''):gsub('%s+$', '')
+        if n ~= '' then table.insert(c.lista, {nome = n, prio = 1}) salvarCfg() montar() end
+    end)
+    UIX.botao(l2, 'Adicionar os monstros da tela', function()
+        local player = g_game.getLocalPlayer()
+        if not player then return end
+        local tem = {}
+        for _, e in ipairs(c.lista) do tem[e.nome:lower()] = true end
+        for _, cr in ipairs(g_map.getSpectators(player:getPosition(), false)) do
+            if cr:isMonster() and not tem[cr:getName():lower()] then
+                tem[cr:getName():lower()] = true
+                table.insert(c.lista, {nome = cr:getName(), prio = 1})
+            end
+        end
+        salvarCfg() montar()
+    end)
+
+    UIX.titulo(col, 'Ataques automaticos no alvo (magias e runas do servidor, na ordem da lista)')
+    local la = UIX.lista(col, 110)
+    for _, r in ipairs(c.ataques) do linhaAtaque(la, r) end
+    local l3 = UIX.linha(col, 22)
+    UIX.botao(l3, '+ Adicionar magia ou runa', menuAtaques)
+
+    UIX.titulo(col, 'Loot')
+    local l4 = UIX.linha(col, 24)
+    UIX.check(l4, 'Abrir os corpos e pegar o loot', c.loot.ligado, function(v) c.loot.ligado = v salvarCfg() end, 230)
+    UIX.check(l4, 'Gold', c.loot.gold ~= false, function(v) c.loot.gold = v salvarCfg() end, 60)
+    UIX.texto(l4, 'itens que o NPC paga a partir de:')
+    UIX.edit(l4, tostring(c.loot.valorMin or 100), 60, function(t) c.loot.valorMin = UIX.numero(t, 100, 0) salvarCfg() end)
+    UIX.texto(l4, 'gp')
+    local l5 = UIX.linha(col, 22)
+    UIX.texto(l5, 'Pegar sempre (ids, separados por virgula):')
+    UIX.edit(l5, c.loot.ids or '', 300, function(t) c.loot.ids = t salvarCfg() end)
+    UIX.texto(col, 'O loot vai para a ultima bag aberta que tiver espaco. Os precos sao os que os NPCs do servidor pagam.', '#8a8a8a')
+end
+
+function ALVOS.criarPainel(cont)
+    painel = g_ui.createWidget('BrtPainelBot', cont)
+    montar()
+    return painel
+end
+
+function ALVOS.atualizar() montar() end
+
+function ALVOS.iniciar()
+    if cfg then
+        cfg.alvos = type(cfg.alvos) == 'table' and cfg.alvos or ALVOS.padrao()
+        local p = ALVOS.padrao()
+        for k, v in pairs(p) do if cfg.alvos[k] == nil then cfg.alvos[k] = v end end
+        if type(cfg.alvos.loot) ~= 'table' then cfg.alvos.loot = p.loot end
+    end
+    alvo, corpos, mortos, lootAtual = nil, {}, {}, nil
+    MOTOR.registrar('alvos', 30, tick)
+    connect(g_game, {onTalk = aoFalarLoot})
+    connect(g_game, {onTextMessage = aoTexto})
+end
+
+function ALVOS.parar()
+    MOTOR.remover('alvos')
+    disconnect(g_game, {onTalk = aoFalarLoot})
+    connect(g_game, {onTextMessage = aoTexto})
+    alvo, corpos, mortos, lootAtual = nil, {}, {}, nil
+    painel = nil
+end
+
+function ALVOS.alternar()
+    local c = C()
+    if not c then return end
+    c.ligado = not c.ligado
+    salvarCfg()
+    montar()
+    if ALVOS.aoMudar then ALVOS.aoMudar() end
+end
+
+function ALVOS.ligado() local c = C() return c and c.ligado end

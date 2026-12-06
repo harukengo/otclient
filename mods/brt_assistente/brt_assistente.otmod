@@ -1,0 +1,10 @@
+Module
+  name: brt_assistente
+  description: BRTibia Assistente - o bot do BRTibia (cura, suporte, magias e as abas do bot)
+  author: BRTibia
+  autoload: true
+  autoload-priority: 9001
+  sandboxed: true
+  scripts: [ magias, dados_lojas, ui, motor, bot_abas, alvos, cave, hunt, hud, brt_assistente ]
+  @onLoad: init()
+  @onUnload: terminate()
