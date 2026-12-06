@@ -41,6 +41,13 @@ using namespace otclient::protobuf;
 class ThingType final : public LuaObject
 {
 public:
+    // BRTibia: os Animator sao criados com new ao ler o .dat e nunca eram liberados (~1,4 MB a
+    // cada carga do .dat). Agora o ThingType e dono deles; copia proibida para nao liberar 2 vezes.
+    ThingType() = default;
+    ~ThingType() override;
+    ThingType(const ThingType&) = delete;
+    ThingType& operator=(const ThingType&) = delete;
+
     struct SkillWheelGem
     {
         uint32_t gem_quality_id = 0;

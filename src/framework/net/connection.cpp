@@ -83,7 +83,9 @@ void Connection::close()
     if (m_socket.is_open()) {
         std::error_code ec;
         m_socket.shutdown(asio::ip::tcp::socket::shutdown_both, ec);
-        m_socket.close();
+        // BRTibia: close() sem error_code lanca excecao se o socket ja deu erro; aqui ela sairia
+        // do destrutor (~Connection chama close) e derrubaria o cliente
+        m_socket.close(ec);
     }
 }
 
@@ -252,7 +254,10 @@ void Connection::onConnect(const std::error_code& error)
 
         // disable nagle's algorithm, this make the game play smoother
         const asio::ip::tcp::no_delay option(true);
-        m_socket.set_option(option);
+        // BRTibia: com error_code (se a conexao cair logo apos conectar, a versao sem ec lanca
+        // excecao dentro do poll() da rede, que nao tem tratamento)
+        std::error_code optionError;
+        m_socket.set_option(option, optionError);
 
         if (m_connectCallback) {
             const auto callback = m_connectCallback; // pode desconectar la dentro (close() o zera)

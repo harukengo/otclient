@@ -25,7 +25,18 @@ onTextMessage(function(mode, text)
 
             if id and not unequip then
                 unequip = true
-                g_game.equipItemId(id)
+                if g_game.getClientVersion() >= 910 then
+                    g_game.equipItemId(id)
+                else
+                    -- BRTibia (8.60): o servidor nao conhece o pacote de equipar por id; tira a arma
+                    -- da mao e guarda na primeira backpack com espaco
+                    for _, container in ipairs(getContainers()) do
+                        if not containerIsFull(container) then
+                            g_game.move(getLeft(), container:getSlotPosition(container:getItemsCount()), getLeft():getCount())
+                            break
+                        end
+                    end
+                end
             end
             safeExit()
         end)

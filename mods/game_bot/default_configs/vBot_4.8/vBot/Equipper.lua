@@ -647,12 +647,13 @@ local function unequipItem(table)
             else
                 -- old tibia
                 local dest
+                -- BRTibia: antes parava no primeiro container com espaco mesmo que fosse a bp de loot
+                -- (e entao nao desequipava nada); agora procura a primeira bp/bag com espaco
                 for i, container in ipairs(getContainers()) do
-                    local cname = container:getName()
-                    if not containerIsFull(container) then
-                        if not cname:find("loot") and (cname:find("backpack") or cname:find("bag") or cname:find("chess")) then
-                            dest = container
-                        end
+                    local cname = container:getName():lower()
+                    if not containerIsFull(container) and not cname:find("loot")
+                        and (cname:find("backpack") or cname:find("bag") or cname:find("chess")) then
+                        dest = container
                         break
                     end
                 end

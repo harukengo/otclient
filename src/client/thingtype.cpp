@@ -51,6 +51,12 @@ namespace {
 }
 
 #ifdef FRAMEWORK_PROTOBUF
+ThingType::~ThingType()
+{
+    delete m_animator;
+    delete m_idleAnimator;
+}
+
 void ThingType::unserializeAppearance(const uint16_t clientId, const ThingCategory category, const appearances::Appearance& appearance)
 {
     m_null = false;
@@ -95,10 +101,14 @@ void ThingType::unserializeAppearance(const uint16_t clientId, const ThingCatego
                 auto* animator = new Animator;
                 animator->unserializeAppearance(animation);
 
-                if (frameGroupType == FrameGroupMoving)
+                if (frameGroupType == FrameGroupMoving) {
+                    delete m_animator;
                     m_animator = animator;
-                else if (frameGroupType == FrameGroupIdle || frameGroupType == FrameGroupInitial)
+                } else if (frameGroupType == FrameGroupIdle || frameGroupType == FrameGroupInitial) {
+                    delete m_idleAnimator;
                     m_idleAnimator = animator;
+                } else
+                    delete animator;
             }
 
             const int totalSprites = m_layers * m_numPatternX * m_numPatternY * m_numPatternZ * groupPhases;
@@ -665,10 +675,14 @@ void ThingType::unserialize(const uint16_t clientId, const ThingCategory categor
             auto* animator = new Animator;
             animator->unserialize(groupAnimationsPhases, fin);
 
-            if (frameGroupType == FrameGroupMoving)
+            if (frameGroupType == FrameGroupMoving) {
+                delete m_animator;
                 m_animator = animator;
-            else if (frameGroupType == FrameGroupIdle)
+            } else if (frameGroupType == FrameGroupIdle) {
+                delete m_idleAnimator;
                 m_idleAnimator = animator;
+            } else
+                delete animator;
         }
 
         const int totalSprites = m_size.area() * m_layers * m_numPatternX * m_numPatternY * m_numPatternZ * groupAnimationsPhases;
