@@ -1,0 +1,10 @@
+Module
+  name: brt_painel
+  description: BRTibia - janelas de Tasks e Eventos (invasoes, bosses, mumias) e marcacoes no minimapa
+  author: BRTibia
+  autoload: true
+  autoload-priority: 9003
+  sandboxed: true
+  scripts: [ marcas, brt_painel ]
+  @onLoad: init()
+  @onUnload: terminate()
