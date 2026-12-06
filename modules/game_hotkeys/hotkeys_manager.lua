@@ -45,6 +45,7 @@ hotkeyActionCombo = nil
 hotkeyText = nil
 hotKeyTextLabel = nil
 sendAutomatically = nil
+spellButton = nil
 selectObjectButton = nil
 clearObjectButton = nil
 useOnSelf = nil
@@ -85,6 +86,7 @@ function init()
     hotkeyText = hotkeysWindow:getChildById('hotkeyText')
     hotKeyTextLabel = hotkeysWindow:getChildById('hotKeyTextLabel')
     sendAutomatically = hotkeysWindow:getChildById('sendAutomatically')
+    spellButton = hotkeysWindow:getChildById('spellButton')
     selectObjectButton = hotkeysWindow:getChildById('selectObjectButton')
     clearObjectButton = hotkeysWindow:getChildById('clearObjectButton')
     useOnSelf = hotkeysWindow:getChildById('useOnSelf')
@@ -152,6 +154,7 @@ function terminate()
     hotKeyTextLabel = nil
     hotkeyText = nil
     sendAutomatically = nil
+    spellButton = nil
     selectObjectButton = nil
     clearObjectButton = nil
     mouseGrabberWidget = nil
@@ -813,6 +816,63 @@ function updateHotkeyForm(reset, dontUpdateCombo)
         sendAutomatically:setChecked(false)
         currentItemPreview:clearItem()
     end
+    if spellButton then spellButton:setEnabled(hotkeyText:isEnabled()) end
+end
+
+-- BRTibia: menu com as magias do servidor (gamelib/spells.lua e gerado do spells.xml do servidor)
+local CATEGORIAS_MAGIA = {{1, tr('Ataque')}, {2, tr('Cura')}, {3, tr('Suporte')}, {0, tr('Runas e conjurar')}}
+
+local CATEGORIA_BRT = {ataque = 1, cura = 2, suporte = 3, conjurar = 0}
+
+local function categoriaMagia(spell)
+    -- categoria pelo tipo do script no servidor (o grupo de exhaust nem sempre diz: Protector usa o de ataque)
+    if spell.brtCategoria and CATEGORIA_BRT[spell.brtCategoria] then return CATEGORIA_BRT[spell.brtCategoria] end
+    if spell.type == 'Conjure' then return 0 end
+    for g in pairs(spell.group or {}) do
+        if g == 1 or g == 2 or g == 3 then return g end
+    end
+    return 3
+end
+
+local function aplicarMagia(spell)
+    if not currentHotkeyLabel or not hotkeyText:isEnabled() then return end
+    local texto = spell.words
+    if spell.parameter then texto = texto .. ' "' end
+    hotkeyText:setText(texto)
+    hotkeyText:setCursorPos(-1)
+    -- magia sem parametro ja pode sair sozinha; com parametro (exiva, utevo res...) o jogador completa
+    if not spell.parameter then
+        currentHotkeyLabel.autoSend = true
+        sendAutomatically:setChecked(true)
+        updateHotkeyLabel(currentHotkeyLabel)
+    end
+    hotkeyText:focus()
+end
+
+function chooseSpell()
+    if not currentHotkeyLabel or not SpellInfo or not SpellInfo.Default then return end
+    local menu = g_ui.createWidget('PopupMenu')
+    menu:setGameMenu(true)
+    for _, cat in ipairs(CATEGORIAS_MAGIA) do
+        menu:addOption(cat[2] .. ' ...', function()
+            local lista = {}
+            for _, spell in pairs(SpellInfo.Default) do
+                if categoriaMagia(spell) == cat[1] then lista[#lista + 1] = spell end
+            end
+            table.sort(lista, function(a, b)
+                if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) < (b.level or 0) end
+                return a.name < b.name
+            end)
+            local sub = g_ui.createWidget('PopupMenu')
+            sub:setGameMenu(true)
+            for _, spell in ipairs(lista) do
+                sub:addOption(string.format('%s  (%s)  lv %d, %d mana', spell.name, spell.words, spell.level or 0, spell.mana or 0),
+                    function() aplicarMagia(spell) end)
+            end
+            sub:display(g_window.getMousePosition())
+        end)
+    end
+    menu:display(g_window.getMousePosition())
 end
 
 function removeHotkey()

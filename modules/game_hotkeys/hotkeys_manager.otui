@@ -95,13 +95,25 @@ MainWindow
     anchors.top: prev.bottom
     margin-top: 10
 
+  // BRTibia: escolhe uma magia do servidor e preenche o texto da hotkey
+  Button
+    id: spellButton
+    !text: tr('Magias...')
+    !tooltip: tr('Escolher uma magia do servidor (preenche o texto e liga o envio automatico)')
+    width: 70
+    height: 18
+    enabled: false
+    anchors.right: parent.right
+    anchors.verticalCenter: hotKeyTextLabel.verticalCenter
+    @onClick: modules.game_hotkeys.chooseSpell()
+
   TextEdit
     id: hotkeyText
     enabled: false
     anchors.left: parent.left
     anchors.right: parent.right
-    anchors.top: prev.bottom
-    margin-top: 2
+    anchors.top: hotKeyTextLabel.bottom
+    margin-top: 4
     @onTextChange: modules.game_hotkeys.onHotkeyTextChange(self:getText())
 
   CheckBox

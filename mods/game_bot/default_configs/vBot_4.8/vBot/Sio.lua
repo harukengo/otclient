@@ -28,7 +28,7 @@ Panel
     storage[panelName] = {
       minMana = 60,
       minFriendHp = 40,
-      customSpellName = "exura max sio",
+      customSpellName = "exura sio", -- BRTibia: exura max sio nao existe no servidor
       customSpell = false,
       distance = 8,
       itemHeal = false,
