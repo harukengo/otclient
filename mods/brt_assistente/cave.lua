@@ -10,6 +10,12 @@ local acoes = {}          -- {tipo, valor, pos, exato}
 local labels = {}
 local indice = 1
 local estado = {}         -- dados do passo atual (tentativas, tempo...)
+-- "extras": passos calculados na hora para levar o personagem ate a rota (escadas, cordas, portas...)
+local extras, extraIdx = nil, 1
+local geracaoBusca = 0          -- invalida buscas antigas (desligou / recalculou)
+local buscando = false
+local tentativasAprox = 0       -- buscas seguidas sem conseguir entrar na rota
+local pulosSeguidos = 0         -- gotos pulados seguidos (travado)
 local projetoAtual
 local painel, statusLabel
 local ultimoStatus = ''
@@ -19,8 +25,48 @@ local LOOT_BOOK = 37053
 local function C() return cfg and cfg.cave end
 
 function CAVE.padrao()
-    return {ligado = false, projeto = '', capMin = 100, supplies = {}}
+    return {ligado = false, projeto = '', capMin = 100, supplies = {}, corda = '3003', pa = '3457'}
 end
+
+-- corda e pa: o jogador escolhe os ids (pode por mais de um, separados por virgula)
+local CORDA_PADRAO, PA_PADRAO = 3003, 3457
+local function ferramenta(idPedido)
+    local c = C()
+    local lista
+    if idPedido == CORDA_PADRAO then lista = c and c.corda
+    elseif idPedido == PA_PADRAO then lista = c and c.pa end
+    if lista then
+        for id in tostring(lista):gmatch('%d+') do
+            local it = g_game.findPlayerItem(tonumber(id), -1)
+            if it then return it end
+        end
+    end
+    return g_game.findPlayerItem(idPedido, -1)
+end
+
+---------------------------------------------------------------- portas
+-- o cavebot sempre tenta abrir; se o servidor recusar (level, quest, chave, VIP) ele avisa e para
+local RECUSA_PORTA = {
+    {'It is locked', 'trancada (precisa de chave)'}, {'You need a key', 'precisa de chave'},
+    {'The key does not match', 'precisa de outra chave'}, {'Only the worthy may pass', 'porta de level/quest'},
+    {'sealed against unwanted intruders', 'porta de quest'}, {'You must complete all quests', 'precisa completar quests'},
+    {'only Outcenter VIP', 'so para VIP'},
+}
+local recusaPorta     -- {texto, t}: ultima recusa do servidor
+local function ouvirRecusa(texto)
+    if type(texto) ~= 'string' then return end
+    for _, r in ipairs(RECUSA_PORTA) do
+        if texto:find(r[1], 1, true) then recusaPorta = {motivo = r[2], texto = texto, t = MOTOR.agora()} return end
+    end
+    -- "level" sozinho tambem aparece em outras mensagens (ex.: pocao de outra vocacao): so vale junto de porta/passar
+    local m = texto:lower()
+    if m:find('level', 1, true) and (m:find('door', 1, true) or m:find('pass', 1, true)) and not m:find('fluid', 1, true) then
+        recusaPorta = {motivo = 'porta de level', texto = texto, t = MOTOR.agora()}
+    end
+    if texto:find('Stay in front of the door', 1, true) then recusaPorta = {lado = true, t = MOTOR.agora()} end
+end
+local function aoMsgPorta(mode, texto) ouvirRecusa(texto) end
+local function aoFalaPorta(nome, nivel, modo, texto) ouvirRecusa(texto) end
 
 local function status(t)
     ultimoStatus = t
@@ -52,6 +98,7 @@ end
 
 function CAVE.carregar(nome)
     acoes, labels, indice, estado = {}, {}, 1, {}
+    extras, buscando, geracaoBusca = nil, false, geracaoBusca + 1
     projetoAtual = nil
     ALVOS.proibidas = {}
     local arq = '/brt_cavebot/' .. (nome or '') .. '.acoes.json'
@@ -103,12 +150,13 @@ function CAVE.carregar(nome)
 end
 
 -- comeca do waypoint mais perto do personagem (no mesmo andar)
-local function waypointMaisPerto()
+local function waypointMaisPerto(lim)
     local player = g_game.getLocalPlayer()
     if not player then return 1 end
     local pp = player:getPosition()
     local melhor, md = 1, nil
     for i, a in ipairs(acoes) do
+        if lim and i >= lim then break end
         if a.tipo == 'goto' and a.pos and a.pos.z == pp.z then
             local d = MOTOR.dist(a.pos, pp)
             if not md or d < md then melhor, md = i, d end
@@ -136,8 +184,134 @@ local function suppliesOk()
 end
 
 ---------------------------------------------------------------- passos
-local function proximo() indice = indice + 1 estado = {} end
-local function irPara(i) indice = i estado = {} end
+
+local function atual()
+    if extras then return extras[extraIdx] end
+    return acoes[indice]
+end
+local function proximo()
+    estado = {}
+    if extras then
+        extraIdx = extraIdx + 1
+        if extraIdx > #extras then extras = nil status('Cheguei na rota: retomando o cavebot') end
+        return
+    end
+    indice = indice + 1
+end
+local function irPara(i) extras = nil indice = i estado = {} end
+local function cancelarAprox() extras = nil buscando = false geracaoBusca = geracaoBusca + 1 end
+
+-- waypoint mais perto contando outros andares (cada andar "vale" 25 sqm)
+local function waypointGlobal(lim)
+    local player = g_game.getLocalPlayer()
+    if not player then return 1 end
+    local pp = player:getPosition()
+    local melhor, md = 1, nil
+    for i, a in ipairs(acoes) do
+        if lim and i >= lim then break end
+        if a.tipo == 'goto' and a.pos then
+            local d = MOTOR.dist(a.pos, pp) + math.abs(a.pos.z - pp.z) * 25
+            if not md or d < md then melhor, md = i, d end
+        end
+    end
+    return melhor
+end
+
+local function copiaPos(p) return {x = p.x, y = p.y, z = p.z} end
+
+-- transforma o caminho do editor (CAMINHO.buscar) em passos do cavebot
+local function passosDoCaminho(res)
+    local r = {}
+    local function ir(p, exato) r[#r + 1] = {tipo = 'goto', pos = copiaPos(p), exato = exato, valor = string.format('%d,%d,%d', p.x, p.y, p.z)} end
+    for _, t in ipairs(res.trechos or {}) do
+        if t.tipo == 'andar' then
+            local n = #t.sqm
+            for i, q in ipairs(t.sqm) do
+                if i % 8 == 0 or i == n then ir(q, i == n) end
+            end
+        elseif t.p then
+            local p = t.p
+            if p.t == 'L' or p.t == 'G' then
+                ir(t.de)
+                r[#r + 1] = {tipo = 'use', pos = copiaPos(p)}
+            elseif p.t == 'R' then
+                ir(t.de)
+                r[#r + 1] = {tipo = 'usewith', item = CORDA_PADRAO, pos = copiaPos(p)}
+            elseif p.t == 'P' then
+                ir(t.de)
+                r[#r + 1] = {tipo = 'OpenDoors', pos = copiaPos(p)}
+                if t.chega then ir(t.chega, true) end
+            else
+                ir(p, true)   -- escada, buraco, rampa, teleporte: pisa em cima
+            end
+        end
+    end
+    -- antes de trocar de andar o goto tem que ser exato
+    for i = 1, #r - 1 do
+        if r[i].tipo == 'goto' and r[i + 1].tipo == 'goto' and r[i + 1].pos.z ~= r[i].pos.z then r[i].exato = true end
+    end
+    return r
+end
+
+-- calcula o caminho (com escadas/cordas/portas/teleportes) ate o passo "alvoIdx" da rota
+local function aproximar(alvoIdx)
+    local CAM = modules.brt_cavebot and modules.brt_cavebot.CAMINHO
+    local alvo = acoes[alvoIdx]
+    local player = g_game.getLocalPlayer()
+    if not CAM or not CAM.buscar or not alvo or not alvo.pos or not player then return false end
+    tentativasAprox = tentativasAprox + 1
+    if tentativasAprox > 4 then
+        aviso('nao consegui chegar na rota da hunt. Leve o personagem para perto dela e ligue de novo.')
+        CAVE.ligar(false)
+        return true
+    end
+    cancelarAprox()
+    buscando = true
+    indice, estado = alvoIdx, {}
+    local minha = geracaoBusca
+    local pp = player:getPosition()
+    status('Calculando caminho ate a rota...')
+    CAM.buscar(copiaPos(pp), {copiaPos(alvo.pos)}, function(res, porque)
+        if minha ~= geracaoBusca then return end
+        buscando = false
+        local c = C()
+        if not c or not c.ligado then return end
+        if not res then
+            aviso('nao achei caminho ate a rota (' .. tostring(porque) .. '). Va para perto da hunt e ligue de novo.')
+            CAVE.ligar(false)
+            return
+        end
+        local r = passosDoCaminho(res)
+        if #r == 0 then return end
+        extras, extraIdx, estado = r, 1, {}
+        status(string.format('Indo ate a rota (%d passos)', #r))
+    end, {maxExpandir = 150})
+    return true
+end
+
+-- comeca do waypoint mais perto; se ele nao for alcancavel andando, calcula o caminho completo
+local function comecar()
+    tentativasAprox, pulosSeguidos = 0, 0
+    cancelarAprox()
+    local player = g_game.getLocalPlayer()
+    if not player then return irPara(1) end
+    local pp = player:getPosition()
+    -- com supplies em dia comeca pela parte da caca (antes do label de refil), senao pode ser qualquer ponto
+    local lim = labels.BRT_refil
+    if lim and next(g_game.getContainers()) ~= nil and not suppliesOk() then lim = nil end
+    local i = waypointMaisPerto(lim)
+    local a = acoes[i]
+    if a and a.pos and a.pos.z == pp.z then
+        local d = MOTOR.dist(a.pos, pp)
+        if d <= 1 then return irPara(i) end
+        if d <= 12 then
+            local ok, dirs, res = pcall(g_map.findPath, pp, a.pos, 200, 16)
+            if ok and type(dirs) == 'table' and #dirs > 0 then return irPara(i) end
+        end
+    end
+    if not aproximar(waypointGlobal(lim)) then irPara(i) end
+end
+
 
 local function vizinhoLivre(pos, pp)
     local melhor, md
@@ -178,7 +352,81 @@ local function andar(player, pos, precisao)
     return false
 end
 
-local function usarNoChao(item, pos)
+local function portaFechada(pos)
+    local tile = g_map.getTile(pos)
+    return tile ~= nil and not tile:isWalkable(true)   -- true: monstro parado na porta aberta nao conta
+end
+
+local usarNoChao
+
+-- devolve: 'aberta', 'esperando' ou 'bloqueada'
+local function tentarPorta(player, pos)
+    local t = MOTOR.agora()
+    local e = estado.porta
+    if not e or e.x ~= pos.x or e.y ~= pos.y or e.z ~= pos.z then
+        e = {x = pos.x, y = pos.y, z = pos.z, tentativas = 0, inicio = t}
+        estado.porta = e
+    end
+    if not portaFechada(pos) then return 'aberta' end
+    if recusaPorta and recusaPorta.motivo and t - recusaPorta.t < 2500 and e.usou then
+        e.motivo = recusaPorta.motivo
+        return 'bloqueada'
+    end
+    local pp = player:getPosition()
+    if MOTOR.dist(pp, pos) > 1 or (recusaPorta and recusaPorta.lado and t - recusaPorta.t < 2500) then
+        -- chega do lado (de frente para a porta)
+        recusaPorta = nil
+        local melhor, md
+        for _, v in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
+            local q = {x = pos.x + v[1], y = pos.y + v[2], z = pos.z}
+            local tile = g_map.getTile(q)
+            if tile and tile:isWalkable() and not (q.x == pp.x and q.y == pp.y and e.mudouLado) then
+                local d = MOTOR.dist(q, pp)
+                if not md or d < md then melhor, md = q, d end
+            end
+        end
+        if melhor and (melhor.x ~= pp.x or melhor.y ~= pp.y) then
+            e.mudouLado = true
+            if not player:isWalking() and t - (e.ultimoPasso or 0) > 900 then e.ultimoPasso = t player:autoWalk(melhor) end
+            if t - e.inicio > 15000 then e.motivo = 'nao consegui chegar na porta' return 'bloqueada' end
+            return 'esperando'
+        end
+    end
+    if e.usou and t - e.usou < 1200 then return 'esperando' end
+    if e.tentativas >= 3 then
+        e.motivo = 'a porta nao abriu'
+        return 'bloqueada'
+    end
+    e.tentativas = e.tentativas + 1
+    e.usou = t
+    usarNoChao(nil, pos)
+    return 'esperando'
+end
+
+local function portaBloqueada(pos, motivo)
+    local txt = string.format('porta em %d, %d, %d: %s. Cavebot parado (escolha outra hunt ou abra a porta e ligue de novo).',
+        pos.x, pos.y, pos.z, motivo or 'nao abriu')
+    aviso(txt)
+    status('Parado: ' .. txt)
+    CAVE.ligar(false)
+end
+
+-- travou andando: tem porta fechada aqui perto? (passagens do mapa do editor)
+local function portaPerto(pp)
+    local cam = modules.brt_cavebot and modules.brt_cavebot.CAMINHO
+    if not cam or not cam.passagemEm then return nil end
+    pcall(cam.carregar)
+    for dx = -2, 2 do
+        for dy = -2, 2 do
+            local q = {x = pp.x + dx, y = pp.y + dy, z = pp.z}
+            local pas = cam.passagemEm(q)
+            if pas and pas.t == 'P' and portaFechada(q) then return q end
+        end
+    end
+    return nil
+end
+
+usarNoChao = function(item, pos)
     local tile = g_map.getTile(pos)
     if not tile then return false end
     local coisa = tile:getTopUseThing() or tile:getGround()
@@ -255,9 +503,32 @@ local function passoComprar(player, a)
     proximo()
 end
 
+-- mochila fechada: o cliente nao enxerga os itens (supplies contam 0, corda some). Abre a principal.
+local ultimaBag = 0
+local function abrirBag(forcar)
+    local t = MOTOR.agora()
+    if not forcar and t - ultimaBag < 5000 then return end
+    if not forcar and next(g_game.getContainers()) ~= nil then return end
+    ultimaBag = t
+    local player = g_game.getLocalPlayer()
+    local bp = player and player:getInventoryItem(InventorySlotBack)
+    if bp and bp:isContainer() then
+        local aberta = false
+        for _, c in pairs(g_game.getContainers()) do
+            local ci = c:getContainerItem()
+            if ci and ci:getId() == bp:getId() and not c:hasParent() then aberta = true end
+        end
+        if not aberta then g_game.open(bp) end
+    end
+end
+
 local function executar(player)
-    local a = acoes[indice]
-    if not a then irPara(1) return end
+    local a = atual()
+    if not a then
+        if extras then extras = nil end
+        irPara(1)
+        return
+    end
     local t = MOTOR.agora()
     local pp = player:getPosition()
     if a.tipo == 'label' then return proximo() end
@@ -307,32 +578,64 @@ local function executar(player)
         -- trocou de andar (escada) ou se perdeu: procura o proximo passo no andar atual
         estado.perdido = estado.perdido or t
         if t - estado.perdido > 2500 then
+            if extras then
+                for k = 1, 12 do
+                    local b = extras[extraIdx + k]
+                    if b and b.pos and b.pos.z == pp.z then extraIdx, estado = extraIdx + k, {} return end
+                end
+            end
             for k = 1, 12 do
                 local b = acoes[indice + k]
                 if b and b.pos and b.pos.z == pp.z then return irPara(indice + k) end
             end
-            local i = waypointMaisPerto()
-            if acoes[i] and acoes[i].pos and acoes[i].pos.z == pp.z then
-                status('Retomando do waypoint mais perto')
-                return irPara(i)
-            end
-            if t - estado.perdido > 15000 then
-                aviso('perdido (andar ' .. pp.z .. '). Cavebot desligado.')
-                CAVE.ligar(false)
+            if t - estado.perdido > 6000 then
+                -- fora da rota: calcula o caminho completo de volta (escadas, cordas, portas...)
+                status('Fora da rota: calculando o caminho de volta')
+                if not aproximar(waypointGlobal()) then
+                    aviso('perdido (andar ' .. pp.z .. '). Cavebot desligado.')
+                    CAVE.ligar(false)
+                end
             end
         end
         return
     end
     if a.tipo == 'goto' then
+        if estado.portaPerto then
+            local r = tentarPorta(player, estado.portaPerto)
+            if r == 'aberta' then estado.portaPerto, estado.porta, estado.pedidos, estado.ultimoPedido = nil, nil, 0, nil
+            elseif r == 'bloqueada' then return portaBloqueada(estado.portaPerto, estado.porta and estado.porta.motivo) end
+            return
+        end
         local chegou = andar(player, a.pos, a.exato and 0 or 1)
-        if chegou then return proximo() end
+        if chegou then
+            if not extras then tentativasAprox, pulosSeguidos = 0, 0 end
+            return proximo()
+        end
+        -- 3 pedidos de andar sem sair do lugar: pode ser uma porta fechada no caminho
+        if (estado.pedidos or 0) >= 3 and not player:isWalking() then
+            local q = portaPerto(pp)
+            if q then estado.portaPerto = q return end
+        end
         if estado.inicio and t - estado.inicio > 20000 then
-            status('Nao consegui chegar em ' .. a.valor .. ': pulando')
+            pulosSeguidos = pulosSeguidos + 1
+            if extras or pulosSeguidos >= 2 then
+                -- travado: recalcula o caminho inteiro ate o proximo waypoint da rota
+                status('Travado: recalculando o caminho')
+                local alvo = extras and indice or math.min(indice + 1, #acoes)
+                if aproximar(alvo) then return end
+            end
+            status('Nao consegui chegar em ' .. tostring(a.valor) .. ': pulando')
             return proximo()
         end
         return
     end
-    -- use / usewith / porta: chega do lado e usa
+    if a.tipo == 'OpenDoors' then
+        local r = tentarPorta(player, a.pos)
+        if r == 'aberta' then estado.porta = nil return proximo() end
+        if r == 'bloqueada' then return portaBloqueada(a.pos, estado.porta and estado.porta.motivo) end
+        return
+    end
+    -- use / usewith: chega do lado e usa
     if MOTOR.dist(pp, a.pos) > 1 then
         andar(player, a.pos, 1)
         if estado.inicio and t - estado.inicio > 20000 then return proximo() end
@@ -343,16 +646,32 @@ local function executar(player)
     if estado.tentativas > 4 then return proximo() end
     estado.usou = t
     if a.tipo == 'usewith' then
-        local item = g_game.findPlayerItem(a.item, -1)
-        if not item then aviso('sem o item ' .. tostring(a.item) .. ' nas bags') return proximo() end
+        local item = ferramenta(a.item)
+        if not item then
+            if not estado.abriuBag then
+                estado.abriuBag = true
+                abrirBag(true)
+                estado.tentativas = estado.tentativas - 1
+                return
+            end
+            local nomeF = a.item == CORDA_PADRAO and 'corda' or (a.item == PA_PADRAO and 'pa' or ('item ' .. tostring(a.item)))
+            if a.item == CORDA_PADRAO or a.item == PA_PADRAO then
+                -- sem a ferramenta nao tem como seguir a rota: para em vez de ficar rodando em volta
+                aviso('sem ' .. nomeF .. ' na mochila (confira o id na aba Cavebot). Cavebot desligado.')
+                return CAVE.ligar(false)
+            end
+            aviso('sem ' .. nomeF .. ' na mochila.')
+            return proximo()
+        end
         usarNoChao(item, a.pos)
         if a.item ~= 3180 then return end   -- corda/pa: espera trocar de andar (o passo seguinte trata)
         return proximo()
     end
     if a.tipo == 'OpenDoors' then
-        local tile = g_map.getTile(a.pos)
-        if tile and not tile:isWalkable() then usarNoChao(nil, a.pos) return end
-        return proximo()
+        local r = tentarPorta(player, a.pos)
+        if r == 'aberta' then estado.porta = nil return proximo() end
+        if r == 'bloqueada' then return portaBloqueada(a.pos, estado.porta and estado.porta.motivo) end
+        return
     end
     usarNoChao(nil, a.pos)   -- escada de mao, bueiro, alavanca
 end
@@ -366,15 +685,19 @@ local function tick(player, pausado)
             CAVE.ligar(false)
             return
         end
-        irPara(waypointMaisPerto())
+        comecar()
     end
+    abrirBag()
+    if buscando then return end
     if ALVOS.ocupado() then
-        estado.ultimoPedido = nil
+        -- lutando: nao conta como "travado" (o tempo do passo recomeca depois da luta)
+        estado.ultimoPedido, estado.inicio, estado.pedidos = nil, nil, 0
         return
     end
-    local a = acoes[indice]
+    local a = atual()
     if a then
-        local txt = string.format('Passo %d/%d: %s %s', indice, #acoes, a.tipo, a.valor or '')
+        local txt = extras and string.format('Indo ate a rota: %d/%d %s', extraIdx, #extras, a.tipo)
+            or string.format('Passo %d/%d: %s %s', indice, #acoes, a.tipo, a.valor or '')
         if txt ~= ultimoStatus and not ultimoStatus:find('^Indo ao refil') then status(txt) end
     end
     executar(player)
@@ -383,9 +706,9 @@ end
 ---------------------------------------------------------------- estado (para o mapa do editor e o painel)
 function CAVE.estado()
     local c = C()
-    local a = acoes[indice]
+    local a = atual()
     return {ligado = c and c.ligado, projeto = projetoAtual, indice = indice, total = #acoes,
-        destino = a and a.pos, acao = a and a.tipo}
+        destino = a and a.pos, acao = a and a.tipo, texto = ultimoStatus, aproximando = extras ~= nil or buscando}
 end
 
 function CAVE.ligado() local c = C() return c and c.ligado end
@@ -398,7 +721,7 @@ function CAVE.ligar(v)
     salvarCfg()
     if c.ligado then
         if CAVE.carregar(c.projeto) then
-            irPara(waypointMaisPerto())
+            comecar()
             status('Ligado: ' .. c.projeto)
             if not ALVOS.ligado() then aviso('os Alvos estao desligados: o cavebot vai andar sem atacar (ligue na aba Alvos).') end
             if #c.supplies == 0 then aviso('nenhum supply configurado: o cavebot nao vai ao refil.') end
@@ -407,6 +730,7 @@ function CAVE.ligar(v)
             aviso('escolha um cavebot salvo (Riscar cavebot no mapa > Salvar).')
         end
     else
+        cancelarAprox()
         status('Desligado')
         local player = g_game.getLocalPlayer()
         if player then pcall(function() player:stopAutoWalk() end) end
@@ -482,6 +806,11 @@ montar = function()
         end
     end)
     UIX.botao(l1, 'Atualizar lista', function() montar() end)
+    local bc = UIX.botao(l1, 'Cacas prontas', function()
+        if modules.brt_cavebot and modules.brt_cavebot.janelaHunts then modules.brt_cavebot.janelaHunts() end
+    end)
+    bc:setColor('#80ff90')
+    bc:setTooltip('Hunts do servidor com volta e refil prontos: escolha e clique em Cacar')
     statusLabel = UIX.texto(s1, ultimoStatus ~= '' and ultimoStatus or 'Desligado', '#e8c15a')
     if #CAVE.projetos() == 0 then UIX.texto(s1, 'Nenhum cavebot salvo ainda: clique em "Riscar / editar no mapa".', '#ffb060') end
 
@@ -493,6 +822,14 @@ montar = function()
     UIX.botao(l2, '+ Adicionar supply', menuSupplies)
     UIX.texto(l2, 'Ir ao refil com cap abaixo de:')
     UIX.edit(l2, tostring(c.capMin or 100), 60, function(t) c.capMin = UIX.numero(t, 100, 0) salvarCfg() end)
+    local l3 = UIX.linha(s2, 22)
+    UIX.texto(l3, 'Id da corda:')
+    local ec = UIX.edit(l3, tostring(c.corda or '3003'), 90, function(t) c.corda = t salvarCfg() end)
+    ec:setTooltip('Id da corda que voce usa (pode por mais de um, separados por virgula). Padrao: 3003')
+    UIX.texto(l3, 'Id da pa:')
+    local ep = UIX.edit(l3, tostring(c.pa or '3457'), 90, function(t) c.pa = t salvarCfg() end)
+    ep:setTooltip('Id da pa que voce usa (pode por mais de um, separados por virgula). Padrao: 3457')
+    UIX.texto(l3, '(mais de um: separe por virgula)', '#8a8a8a')
     local s3 = UIX.secao(col, 'Como usar', '#ffffff22')
     UIX.texto(s3, 'Como usar: risque a hunt no mapa, gere os waypoints e o refil, salve, escolha aqui e ligue.\n'
         .. 'O cavebot espera os Alvos (ataque e loot) e compra no NPC do refil o que faltar ate o maximo.\n'
@@ -508,7 +845,7 @@ end
 function CAVE.atualizar() montar() end
 
 function CAVE.iniciar()
-    disconnect(g_game, {onOpenNpcTrade = aoAbrirTrade, onPlayerGoods = aoGoods})
+    disconnect(g_game, {onOpenNpcTrade = aoAbrirTrade, onPlayerGoods = aoGoods, onTextMessage = aoMsgPorta, onTalk = aoFalaPorta})
     if cfg then
         cfg.cave = type(cfg.cave) == 'table' and cfg.cave or CAVE.padrao()
         for k, v in pairs(CAVE.padrao()) do if cfg.cave[k] == nil then cfg.cave[k] = v end end
@@ -516,11 +853,11 @@ function CAVE.iniciar()
     end
     acoes, labels, indice, estado = {}, {}, 1, {}
     MOTOR.registrar('cave', 40, tick)
-    connect(g_game, {onOpenNpcTrade = aoAbrirTrade, onPlayerGoods = aoGoods})
+    connect(g_game, {onOpenNpcTrade = aoAbrirTrade, onPlayerGoods = aoGoods, onTextMessage = aoMsgPorta, onTalk = aoFalaPorta})
 end
 
 function CAVE.parar()
     MOTOR.remover('cave')
-    disconnect(g_game, {onOpenNpcTrade = aoAbrirTrade, onPlayerGoods = aoGoods})
+    disconnect(g_game, {onOpenNpcTrade = aoAbrirTrade, onPlayerGoods = aoGoods, onTextMessage = aoMsgPorta, onTalk = aoFalaPorta})
     painel, statusLabel = nil, nil
 end

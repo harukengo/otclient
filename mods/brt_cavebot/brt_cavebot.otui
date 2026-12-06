@@ -455,15 +455,28 @@ CbHuntCartao < UIWidget
     phantom: true
 
   Button
+    id: cacar
+    !text: tr('Cacar')
+    !tooltip: tr('Comeca a cacar aqui agora: liga cura, alvos (estes monstros) e o cavebot com a volta e o refil prontos')
+    font: verdana-11px-rounded
+    color: #102010
+    image-color: #60d070
+    width: 70
+    height: 22
+    anchors.right: parent.right
+    anchors.verticalCenter: parent.verticalCenter
+    margin-right: 6
+
+  Button
     id: comecar
     !text: tr('Criar hunt aqui')
     !tooltip: tr('Comeca um cavebot novo nesta area, com o NPC de refil da rota ja escolhido')
     font: verdana-11px-rounded
-    width: 110
+    width: 70
     height: 20
-    anchors.right: parent.right
+    anchors.right: cacar.left
     anchors.verticalCenter: parent.verticalCenter
-    margin-right: 6
+    margin-right: 4
 
   Button
     id: ver
@@ -482,7 +495,7 @@ CbHuntVazio < Label
   text-align: center
 
 CbHuntsJanela < MainWindow
-  !text: tr('Sugerir hunts - areas com rota real ate o refil')
+  !text: tr('Cacas prontas - escolha e clique em Cacar')
   size: 820 560
   @onEscape: self:destroy()
 

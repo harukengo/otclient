@@ -799,6 +799,66 @@ local function aoSair()
     if botao then botao:setOn(false) end
 end
 
+---------------------------------------------------------------- Cacar (hunt pronta: um botao e funciona)
+-- supplies sugeridos pela vocacao e level (o jogador pode mudar depois na aba Cavebot)
+function suppliesSugeridos()
+    local player = g_game.getLocalPlayer()
+    local lvl = player and player:getLevel() or 8
+    local voc = cfg.voc or 'k'
+    local function pot(lista)
+        for _, e in ipairs(lista) do if lvl >= e[1] then return e[2] end end
+        return lista[#lista][2]
+    end
+    if voc == 'k' then
+        return {{id = pot({{130, 7643}, {80, 239}, {50, 236}, {0, 266}}), min = 30, max = 150}, {id = pot({{50, 237}, {0, 268}}), min = 20, max = 100}}
+    elseif voc == 'p' then
+        if lvl >= 80 then return {{id = 7642, min = 40, max = 200}} end
+        return {{id = pot({{50, 236}, {0, 266}}), min = 25, max = 120}, {id = pot({{50, 237}, {0, 268}}), min = 25, max = 120}}
+    end
+    return {{id = pot({{80, 238}, {50, 237}, {0, 268}}), min = 50, max = 250}, {id = 266, min = 10, max = 30}}
+end
+
+-- h = hunt pronta (do editor); nome = cavebot ja gravado em /brt_cavebot
+function cacar(h, nome)
+    if not g_game.isOnline() or not cfg then return end
+    local player = g_game.getLocalPlayer()
+    local lvl = player and player:getLevel() or 8
+    local avisos = {}
+    if h.lvl > lvl + 10 then avisos[#avisos + 1] = 'ATENCAO: area acima do seu level (sugerido ~' .. h.lvl .. ').' end
+    if h.porta then avisos[#avisos + 1] = 'A rota passa por porta(s): o cavebot tenta abrir; se for de level/quest ele para e avisa.' end
+    local temSupply = #((cfg.cave and cfg.cave.supplies) or {}) > 0
+    local texto = string.format('Cacar em %s?\n\nMonstros: %s\nRefil: %s%s (%d sqm)\nLevel sugerido: ~%d\n\n'
+        .. 'Vai ligar: cura, alvos (estes monstros + loot) e cavebot.%s%s',
+        h.cidade ~= '' and h.cidade or 'area', h.mons, h.npc, h.cidade ~= '' and (' em ' .. h.cidade) or '', h.ida, h.lvl,
+        temSupply and '\nSupplies: os seus (aba Cavebot).' or '\nSupplies: sugeridos para a sua vocacao e level.',
+        #avisos > 0 and ('\n\n' .. table.concat(avisos, '\n')) or '')
+    local caixa
+    local function comecar()
+        if caixa then caixa:destroy() caixa = nil end
+        -- alvos: os monstros da area, loot ligado
+        local lista = {}
+        for n in (h.nomes or ''):gmatch('[^|]+') do lista[#lista + 1] = {nome = n, prio = 1} end
+        cfg.alvos.lista, cfg.alvos.todos, cfg.alvos.ligado = lista, true, true
+        cfg.alvos.loot.ligado = true
+        if cfg.alvos.modo == 'parado' then cfg.alvos.modo = 'perseguir' end
+        -- supplies: mantem os do jogador; sem nenhum, usa os sugeridos
+        if not temSupply then cfg.cave.supplies = suppliesSugeridos() end
+        -- cura
+        if #cfg.magias == 0 and #cfg.potions == 0 then montarPerfil() end
+        cfg.ligado = true
+        cfg.cave.projeto = nome
+        salvarCfg()
+        if MOTOR.pausado then MOTOR.pausar(false) end
+        CAVE.ligar(true)
+        ALVOS.atualizar()
+        CAVE.atualizar()
+        HUD.mostrar()
+        msg('Cacando: ' .. h.mons .. ' (refil ' .. h.npc .. '). Pause = pausar tudo.')
+    end
+    local function cancelar() if caixa then caixa:destroy() caixa = nil end end
+    caixa = displayGeneralBox('Cacar', texto, {{text = 'Cacar', callback = comecar}, {text = 'Cancelar', callback = cancelar}}, comecar, cancelar)
+end
+
 function pausaGeral()
     if not g_game.isOnline() then return end
     MOTOR.pausar()

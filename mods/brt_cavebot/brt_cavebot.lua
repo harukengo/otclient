@@ -1552,6 +1552,14 @@ end
 local hunts
 local function dadosHunts()
     if hunts then return hunts end
+    -- cacas prontas (com a volta de caca e o refil ja gerados): preferidas
+    if not BRT_CACAS and not _G.BRT_CACAS then pcall(dofile, 'dados_cacas') end
+    local cc = BRT_CACAS or _G.BRT_CACAS
+    if cc then
+        hunts = {}
+        for _, h in ipairs(cc) do hunts[#hunts + 1] = h end
+        return hunts
+    end
     if not BRT_HUNTS and not _G.BRT_HUNTS then pcall(dofile, 'dados_hunts') end
     local t = BRT_HUNTS or _G.BRT_HUNTS
     if not t then return nil end
@@ -1574,6 +1582,21 @@ function janelaHunts()
     janelaH.nivel:setText(tostring(pl and pl:getLevel() or 8))
     for _, o in ipairs(ORDENS) do janelaH.ordem:addOption(o[1], o[2]) end
     local lista = janelaH.lista
+    -- grava a caca pronta como um cavebot normal (aparece em Abrir e na aba Cavebot; da para editar)
+    local function gravarCaca(h)
+        local nome = nomeLimpo('caca_' .. ((h.nomes or h.mons or ''):match('^[^|,]+') or 'hunt'):lower():gsub('%d+x ', ''):gsub(' ', '') .. '_' .. (h.id or ''))
+        if not g_resources.directoryExists(PASTA) then pcall(g_resources.makeDir, PASTA) end
+        local wps = {}
+        for _, w in ipairs(h.wps or {}) do wps[#wps + 1] = {x = w[1], y = w[2], z = w[3]} end
+        local refil = 'auto'
+        for i, r in ipairs(BRTCB_DADOS.refil or {}) do if r.x == h.nx and r.y == h.ny and r.z == h.nz then refil = i break end end
+        local proj = {nome = nome, espaco = 6, tracos = {hunt = {}, ida = {}, volta = {}}, wps = wps, inicio = 1, mw = {},
+            proibidas = {}, refil = refil, vender = 'book', cube = false, municao = false}
+        local ok1 = pcall(g_resources.writeFileContents, PASTA .. '/' .. nome .. '.json', json.encode(proj))
+        local ok2 = pcall(g_resources.writeFileContents, PASTA .. '/' .. nome .. '.acoes.json', json.encode({acoes = h.acoes, proibidas = {}, versao = 1}))
+        if not ok1 or not ok2 then msg('Nao consegui gravar a caca.') return nil end
+        return nome
+    end
     local function irPara(h, comecar)
         if not janela or not janela:isVisible() then abrir() end
         mapa:setCameraPosition({x = h.x, y = h.y, z = h.z})
@@ -1631,10 +1654,34 @@ function janelaHunts()
             c:setTooltip(string.format('Area em %d, %d, %d (andar %d)\nRota real: %d sqm da hunt ate o %s e %d sqm de volta\nMonstros: %s',
                 h.x, h.y, h.z, h.z, h.ida, h.npc, h.volta, h.mons))
             c.ver.onClick = function() irPara(h, false) end
-            c.comecar.onClick = function() irPara(h, true) end
+            if h.acoes then
+                c.cacar:setVisible(true)
+                c.cacar.onClick = function()
+                    local nome = gravarCaca(h)
+                    local A = modules.brt_assistente
+                    if nome and A and A.cacar then
+                        janelaH:destroy() janelaH = nil
+                        if janela and janela:isVisible() then fechar() end
+                        A.cacar(h, nome)
+                    end
+                end
+                c.comecar:setText('Editar')
+                c.comecar:setTooltip('Abre esta caca pronta no editor para ajustar (waypoints, refil, areas proibidas)')
+                c.comecar.onClick = function()
+                    local nome = gravarCaca(h)
+                    if not nome then return end
+                    if not janela or not janela:isVisible() then abrir() end
+                    carregarProjeto(nome)
+                    janelaH:destroy() janelaH = nil
+                end
+            else
+                c.cacar:setVisible(false)
+                c.comecar.onClick = function() irPara(h, true) end
+            end
+            if h.porta then c.info:setText(c.info:getText() .. '  -  tem porta') end
             c.onDoubleClick = function() irPara(h, false) end
         end
-        janelaH.contagem:setText(string.format('%d area(s) com rota real ate o refil  (de %d no servidor)%s', #sel, #hs,
+        janelaH.contagem:setText(string.format('%d caca(s) prontas com rota real ate o refil  (de %d)%s', #sel, #hs,
             #sel > 60 and ' - mostrando as 60 primeiras' or ''))
         if #sel == 0 then
             local l = g_ui.createWidget('CbHuntVazio', lista)

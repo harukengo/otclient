@@ -127,6 +127,7 @@ function HUD.criar()
     janela.onMouseRelease = function(self, pos, button)
         if button == MouseRightButton then
             UIX.menu({{'Abrir o Assistente', function() alternarJanela() end},
+                {'Cacas prontas (Cacar)', function() if modules.brt_cavebot then modules.brt_cavebot.janelaHunts() end end},
                 {'Esconder este painel (volta pelo Assistente)', function() g_settings.set('brtHudOculto', true) HUD.destruir() end}})
             return true
         end

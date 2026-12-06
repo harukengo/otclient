@@ -253,6 +253,8 @@ end
 
 ---------------------------------------------------------------- tique
 function ALVOS.ocupado()
+    local c = C()
+    if not c or not c.ligado then return false end   -- desligado nunca segura o cavebot
     return (alvo ~= nil and not alvo:isDead()) or lootAtual ~= nil or #corpos > 0
 end
 
@@ -263,6 +265,7 @@ local function tick(player, pausado)
     local c = C()
     if not c or not c.ligado or pausado or player:getHealth() <= 0 then
         alvo = nil
+        if not c or not c.ligado then corpos, lootAtual = {}, nil end
         return
     end
     local agora = MOTOR.agora()
@@ -290,6 +293,7 @@ local function tick(player, pausado)
             g_game.attack(novo)
         end
         alvo = novo
+        if lootAtual then lootAtual.t = MOTOR.agora() end   -- lutando: o corpo espera (nao perde o loot)
         local np = novo:getPosition()
         if np then ALVOS.ultimaPos = {x = np.x, y = np.y, z = np.z} end
         local chase = c.modo == 'perseguir' and ChaseOpponent or DontChase
@@ -442,7 +446,7 @@ end
 function ALVOS.parar()
     MOTOR.remover('alvos')
     disconnect(g_game, {onTalk = aoFalarLoot})
-    connect(g_game, {onTextMessage = aoTexto})
+    disconnect(g_game, {onTextMessage = aoTexto})
     alvo, corpos, mortos, lootAtual = nil, {}, {}, nil
     painel = nil
 end
