@@ -1,4 +1,5 @@
 botWindow = nil
+botHolder = nil
 botButton = nil
 contentsPanel = nil
 editWindow = nil
@@ -35,12 +36,17 @@ function init()
 
   initCallbacks()
 
+  -- BRTibia: o vBot nao tem mais janela/botao proprios no painel lateral. Tudo aparece dentro do
+  -- BRTibia Assistente (abas). A janela do vBot continua existindo (os scripts dependem dela),
+  -- mas fica dentro de um suporte escondido, fora dos paineis do jogo.
   botButton = modules.game_mainpanel.addToggleButton('botButton', tr('Bot'), '/images/options/bot', toggle, false, 99999)
   botButton:setOn(false)
-  botButton:show()
+  botButton:hide()
 
-  botWindow = g_ui.loadUI('bot', modules.game_interface.getLeftPanel())
-  botWindow:setup()
+  botHolder = g_ui.createWidget('UIWidget', rootWidget)
+  botHolder:setId('brtBotHolder')
+  botHolder:hide()
+  botWindow = g_ui.loadUI('bot', botHolder)
 
   -- Hide unwanted miniwindow buttons
   local toggleFilterButton = botWindow:recursiveGetChildById('toggleFilterButton')
@@ -105,6 +111,7 @@ function terminate()
 
   botWindow:destroy()
   botButton:destroy()
+  if botHolder then botHolder:destroy() botHolder = nil end
 end
 
 function clear()
@@ -325,19 +332,13 @@ function onMiniWindowClose()
 end
 
 function toggle()
-  if botButton:isOn() then
-    botWindow:close()
-    botButton:setOn(false)
-  else
-    botWindow:open()
-    botButton:setOn(true)
-
-    modules.game_interface.checkAndOpenLeftPanel()
+  -- BRTibia: o bot abre no Assistente
+  if modules.brt_assistente and modules.brt_assistente.abrirBot then
+    modules.brt_assistente.abrirBot()
   end
 end
 
 function online()
-  botWindow:setupOnStart()
   if not (modules.client_profiles and modules.client_profiles.ChangedProfile) then
     scheduleEvent(refresh, 20)
   end
@@ -501,6 +502,10 @@ end
 
 -- Executor
 function message(category, msg)
+  -- BRTibia: o painel do bot fica escondido; as mensagens tambem aparecem no Assistente
+  if modules.brt_assistente and modules.brt_assistente.mensagemBot then
+    pcall(modules.brt_assistente.mensagemBot, category, msg)
+  end
   local widget = g_ui.createWidget('BotLabel', botMessages)
   widget.added = g_clock.millis()
   if category == 'error' then

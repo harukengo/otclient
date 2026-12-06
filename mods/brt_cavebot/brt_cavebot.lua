@@ -290,7 +290,7 @@ local function atualizarConferencia()
         add('#ff6060', '! digite o nome do cavebot')
         ok = false
     elseif not bot then
-        add('#ff6060', '! nao achei a pasta do vBot (abra o bot uma vez)')
+        add('#ff6060', '! nao achei a pasta do vBot (ligue o bot no Assistente: Alt+B)')
         ok = false
     elseif g_resources.fileExists('/bot/' .. bot .. '/cavebot_configs/' .. nome .. '.cfg') then
         add('#ffd060', '  vai substituir ' .. nome .. ' (o antigo vai para backup)')
@@ -764,7 +764,7 @@ local function salvarECarregar()
     if nome == '' then msg(tr('Digite o nome do cavebot.')) return end
     if #P.wps < 2 then msg(tr('Gere os waypoints da hunt primeiro.')) return end
     local bot = pastaBot()
-    if not bot then msg(tr('Nao achei a pasta do vBot. Abra o bot uma vez e tente de novo.')) return end
+    if not bot then msg(tr('Nao achei a pasta do vBot. Ligue o bot no Assistente (Alt+B) e tente de novo.')) return end
     local dir = '/bot/' .. bot .. '/cavebot_configs'
     local arq = dir .. '/' .. nome .. '.cfg'
     local L = gerarScript()
@@ -801,10 +801,10 @@ local function salvarECarregar()
             end
         end)
         if janela and not escolhido then
-            msg(string.format(('Salvo: %s no %s. Ligue o bot (botao Off/On) e escolha "%s" na aba Cave.'), nome, bot, nome))
+            msg(string.format(('Salvo: %s no %s. No Assistente (Alt+B): ligue o bot e escolha "%s" na aba Cavebot.'), nome, bot, nome))
         end
     end, 500)
-    msg(string.format(('Salvo: %s (%d linhas) no %s. No bot, ligue o CaveBot e confira os Supplies.'), nome, #L, bot)
+    msg(string.format(('Salvo: %s (%d linhas) no %s. No Assistente (Alt+B), aba Cavebot: ligue o CaveBot e confira os Supplies.'), nome, #L, bot)
         .. (trocou and (' O bot trocou para o ' .. bot .. '.') or ''))
     atualizarConferencia()
 end
@@ -1152,8 +1152,12 @@ local function tamanhoJanela()
     janela:setSize({width = math.max(900, math.min(1500, r.width - 40)), height = math.max(600, math.min(1000, r.height - 40))})
 end
 
-function abrir()
+local voltarAoBot = false
+
+-- origem = 'bot' quando aberto pelo Assistente: ao fechar, volta para a aba Cavebot dele
+function abrir(origem)
     if not g_game.isOnline() then return end
+    voltarAoBot = (origem == 'bot')
     if not janela then criarJanela() end
     CAMINHO.carregar()
     tamanhoJanela()
@@ -1169,10 +1173,15 @@ function abrir()
 end
 
 function fechar()
+    local estavaAberta = janela and janela:isVisible()
     if janela then janela:hide() end
     CAMINHO.cancelar()
     riscando, apagando, arrastando = nil, nil, nil
     if botao then botao:setOn(false) end
+    if estavaAberta and voltarAoBot and modules.brt_assistente and modules.brt_assistente.abrirAba then
+        voltarAoBot = false
+        modules.brt_assistente.abrirAba('Cavebot')
+    end
 end
 
 function alternar()
