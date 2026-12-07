@@ -2,6 +2,12 @@
 -- principal, ferramentas, cavebot, alvos, vida/mana...). O editor de riscar o cavebot no mapa abre
 -- por aqui (botao 'Riscar cavebot no mapa'). Abre com Alt+B, Ctrl+Alt+V ou pelo botao no painel.
 
+-- grava e confere de verdade: writeFileContents devolve false (sem erro) quando nao consegue gravar
+local function gravarArquivo(arq, txt)
+    local ok, r = pcall(g_resources.writeFileContents, arq, txt)
+    return ok and r ~= false
+end
+
 janela = nil
 cfg = nil
 local paineis, abas = {}, {}
@@ -279,11 +285,23 @@ local function criarCura(cont)
     perfil:addAnchor(AnchorLeft, 'vocacao', AnchorRight)
     perfil:setMarginLeft(8)
     perfil:setTooltip('Monta cura, potions e suporte com as magias do servidor que a sua vocacao e level ja usam')
+    local caixaPerfil
     perfil.onClick = function()
-        displayGeneralBox('Montar pela vocacao', 'Trocar as regras de cura, potions e suporte pelas recomendadas para ' ..
+        if caixaPerfil and not caixaPerfil:isDestroyed() then caixaPerfil:raise() return end
+        -- displayGeneralBox nao fecha sozinho: cada botao fecha a caixa
+        local function fechar()
+            if caixaPerfil and not caixaPerfil:isDestroyed() then caixaPerfil:destroy() end
+            caixaPerfil = nil
+        end
+        local function sim()
+            fechar()
+            montarPerfil() montarListasCura()
+            if paineis.suporte then paineis.suporte.recarregar() end
+        end
+        caixaPerfil = displayGeneralBox('Montar pela vocacao', 'Trocar as regras de cura, potions e suporte pelas recomendadas para ' ..
             ((({k = 'Knight', p = 'Paladin', s = 'Sorcerer', d = 'Druid'})[cfg.voc]) or '?') .. '?', {
-            {text = 'Sim', callback = function() montarPerfil() montarListasCura() if paineis.suporte then paineis.suporte.recarregar() end end},
-            {text = 'Nao', callback = function() end}})
+            {text = 'Sim', callback = sim},
+            {text = 'Nao', callback = fechar}}, sim, fechar)
     end
     montarListasCura()
 end
@@ -613,9 +631,9 @@ end
 local function arqExport(nome) return '/brt_assistente/' .. nome:gsub('[^%w]', '_') .. '.json' end
 
 local function exportar()
-    if not g_resources.directoryExists('/brt_assistente') then pcall(g_resources.makeDir, '/brt_assistente') end
+    pcall(g_resources.makeDir, '/brt_assistente') -- sempre cria: a pasta pode "existir" so na leitura (mods/ fica na raiz)
     local ok, txt = pcall(json.encode, cfg)
-    if ok and pcall(g_resources.writeFileContents, arqExport(g_game.getCharacterName() or 'padrao'), txt) then
+    if ok and gravarArquivo(arqExport(g_game.getCharacterName() or 'padrao'), txt) then
         msg('Configuracao exportada para ' .. g_resources.getWriteDir() .. arqExport(g_game.getCharacterName() or 'padrao'):sub(2))
     else
         msg('Nao consegui exportar a configuracao.', true)

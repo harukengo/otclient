@@ -1,4 +1,10 @@
 -- BRTibia Assistente - editor de rotas no mapa (gera script para o CaveBot do vBot)
+-- grava e confere de verdade: writeFileContents devolve false (sem erro) quando nao consegue gravar
+local function gravarArquivo(arq, txt)
+    local ok, r = pcall(g_resources.writeFileContents, arq, txt)
+    return ok and r ~= false
+end
+
 ROTAS = {}
 
 local TRECHOS = {
@@ -221,9 +227,9 @@ end
 local function salvar()
     local nome = nomeLimpo(p.nomeRota:getText())
     if nome == '' then msg('Digite um nome para o script (letras, numeros, _ ou -).', true) return end
-    if not g_resources.directoryExists(PASTA) then g_resources.makeDir(PASTA) end
+    pcall(g_resources.makeDir, PASTA) -- sempre cria: a pasta pode "existir" so na leitura (mods/ fica na raiz)
     rota.saque = math.max(0, math.floor(tonumber(p.saque:getText()) or 0))
-    local ok = pcall(g_resources.writeFileContents, PASTA .. '/' .. nome .. '.json', json.encode(rota))
+    local ok = gravarArquivo(PASTA .. '/' .. nome .. '.json', json.encode(rota))
     if ok then msg('Script salvo: ' .. nome) listarSalvas() p.salvas:setCurrentOptionByData(nome, true)
     else msg('Nao consegui salvar o arquivo.', true) end
 end
@@ -301,9 +307,9 @@ local function exportar()
     local bot = pastaBot()
     if not bot then msg('Nao achei a pasta do bot. Abra o bot uma vez e tente de novo.', true) return end
     local dir = '/bot/' .. bot .. '/cavebot_configs'
-    if not g_resources.directoryExists(dir) then g_resources.makeDir(dir) end
+    pcall(g_resources.makeDir, dir) -- sempre cria: a pasta pode "existir" so na leitura (mods/ fica na raiz)
     local arq = dir .. '/BRT_' .. nome .. '.cfg'
-    local ok = pcall(g_resources.writeFileContents, arq, ROTAS.gerarScript(rota))
+    local ok = gravarArquivo(arq, ROTAS.gerarScript(rota))
     if ok then
         msg('Enviado para o CaveBot: BRT_' .. nome .. ' (config ' .. bot .. ').')
         dica('No bot: aba Cave > escolha "BRT_' .. nome .. '". Se nao aparecer, desligue e ligue o bot (Off/On).')

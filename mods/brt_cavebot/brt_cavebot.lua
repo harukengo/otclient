@@ -3,6 +3,12 @@
 -- (ida e volta ate o NPC de potions mais perto, passando por escadas, cordas e portas) e grava o
 -- script no CaveBot do vBot (pasta /bot/vBot_4.8/cavebot_configs).
 
+-- grava e confere de verdade: writeFileContents devolve false (sem erro) quando nao consegue gravar
+local function gravarArquivo(arq, txt)
+    local ok, r = pcall(g_resources.writeFileContents, arq, txt)
+    return ok and r ~= false
+end
+
 local PASTA = '/brt_cavebot'
 local BOT_PREFERIDO = 'vBot_4.8'
 local LOOT_BOOK = 37053         -- Loot Seller Book (id do cliente; no servidor e 41888)
@@ -983,13 +989,13 @@ function gerarScript(proj, nativo)
 end
 
 local function salvarProjeto(nome)
-    if not g_resources.directoryExists(PASTA) then pcall(g_resources.makeDir, PASTA) end
+    pcall(g_resources.makeDir, PASTA) -- sempre cria: a pasta pode "existir" so na leitura (mods/ fica na raiz)
     P.nome = nome
     -- o refil calculado nao vai para o arquivo (e calculado de novo ao abrir)
     local copiaP = {}
     for k, v in pairs(P) do if k ~= 'calc' then copiaP[k] = v end end
     local okJ, texto = pcall(json.encode, copiaP)
-    local ok = okJ and pcall(g_resources.writeFileContents, PASTA .. '/' .. nome .. '.json', texto)
+    local ok = okJ and gravarArquivo(PASTA .. '/' .. nome .. '.json', texto)
     if not ok then g_logger.warning('[brt_cavebot] nao consegui salvar o projeto ' .. nome .. ': ' .. tostring(texto)) end
     return ok
 end
@@ -1004,7 +1010,7 @@ local function salvarECarregar()
     -- acoes para o cavebot do Assistente
     local L = gerarScript(P, true)
     local okJ, texto = pcall(json.encode, {acoes = L, proibidas = P.proibidas or {}, versao = 1})
-    if not okJ or not pcall(g_resources.writeFileContents, PASTA .. '/' .. nome .. '.acoes.json', texto) then
+    if not okJ or not gravarArquivo(PASTA .. '/' .. nome .. '.acoes.json', texto) then
         msg(tr('Nao consegui gravar o cavebot.')) return
     end
     -- vBot (so se ele estiver em uso no Assistente)
@@ -1016,12 +1022,12 @@ local function salvarECarregar()
         local LV = gerarScript(P, false)
         if g_resources.fileExists(arq) then
             local antigo = g_resources.readFileContents(arq) or ''
-            pcall(g_resources.writeFileContents, dir .. '/' .. nome .. '_backup.cfg', antigo)
+            gravarArquivo(dir .. '/' .. nome .. '_backup.cfg', antigo)
             for linhaAnt in antigo:gmatch('[^\r\n]+') do
                 if linhaAnt:sub(1, 7) == 'config:' or linhaAnt:sub(1, 11) == 'extensions:' then LV[#LV + 1] = linhaAnt end
             end
         end
-        if pcall(g_resources.writeFileContents, arq, table.concat(LV, '\n') .. '\n') then extra = ' Tambem gravado no ' .. bot .. '.' end
+        if gravarArquivo(arq, table.concat(LV, '\n') .. '\n') then extra = ' Tambem gravado no ' .. bot .. '.' end
     end
     -- ja deixa escolhido na aba Cavebot do Assistente
     local A = modules.brt_assistente
@@ -1426,11 +1432,11 @@ local function criarJanela()
     ch:recursiveGetChildById('pronta').onClick = function()
         local nome = nomeLimpo(janela.nome:getText())
         if nome == '' or #P.wps < 2 then msg('Digite o nome e gere os waypoints antes.') return end
-        if not g_resources.directoryExists(PASTA .. '/prontas') then pcall(g_resources.makeDir, PASTA .. '/prontas') end
+        pcall(g_resources.makeDir, PASTA .. '/prontas') -- sempre cria: a pasta pode "existir" so na leitura (mods/ fica na raiz)
         local copiaP = {}
         for k, v in pairs(P) do if k ~= 'calc' then copiaP[k] = v end end
         local ok, texto = pcall(json.encode, copiaP)
-        if ok and pcall(g_resources.writeFileContents, PASTA .. '/prontas/' .. nome .. '.json', texto) then
+        if ok and gravarArquivo(PASTA .. '/prontas/' .. nome .. '.json', texto) then
             msg('Rota pronta salva: ' .. g_resources.getWriteDir() .. 'brt_cavebot/prontas/' .. nome .. '.json (copie para mods/brt_cavebot/prontas no cliente para todos terem).')
         end
     end
@@ -1636,15 +1642,15 @@ function janelaHunts()
     -- grava a caca pronta como um cavebot normal (aparece em Abrir e na aba Cavebot; da para editar)
     local function gravarCaca(h)
         local nome = nomeLimpo('caca_' .. ((h.nomes or h.mons or ''):match('^[^|,]+') or 'hunt'):lower():gsub('%d+x ', ''):gsub(' ', '') .. '_' .. (h.id or ''))
-        if not g_resources.directoryExists(PASTA) then pcall(g_resources.makeDir, PASTA) end
+        pcall(g_resources.makeDir, PASTA) -- sempre cria: a pasta pode "existir" so na leitura (mods/ fica na raiz)
         local wps = {}
         for _, w in ipairs(h.wps or {}) do wps[#wps + 1] = {x = w[1], y = w[2], z = w[3]} end
         local refil = 'auto'
         for i, r in ipairs(BRTCB_DADOS.refil or {}) do if r.x == h.nx and r.y == h.ny and r.z == h.nz then refil = i break end end
         local proj = {nome = nome, espaco = 6, tracos = {hunt = {}, ida = {}, volta = {}}, wps = wps, inicio = 1, mw = {},
             proibidas = {}, refil = refil, vender = 'book', cube = false, municao = false}
-        local ok1 = pcall(g_resources.writeFileContents, PASTA .. '/' .. nome .. '.json', json.encode(proj))
-        local ok2 = pcall(g_resources.writeFileContents, PASTA .. '/' .. nome .. '.acoes.json', json.encode({acoes = h.acoes, proibidas = {}, versao = 1, templo = h.templo}))
+        local ok1 = gravarArquivo(PASTA .. '/' .. nome .. '.json', json.encode(proj))
+        local ok2 = gravarArquivo(PASTA .. '/' .. nome .. '.acoes.json', json.encode({acoes = h.acoes, proibidas = {}, versao = 1, templo = h.templo}))
         if not ok1 or not ok2 then msg('Nao consegui gravar a caca.') return nil end
         return nome
     end
