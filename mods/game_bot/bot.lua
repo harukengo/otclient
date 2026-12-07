@@ -390,7 +390,31 @@ local function copyFilesRecursively(sourcePath, targetPath)
     end
 end
 
+-- BRTibia: versoes antigas do tools.lua (cavebot_1.3) e do vBot/ingame_editor.lua derrubavam o bot inteiro quando o macro
+-- do "Ingame macro editor" tinha erro de sintaxe. Corrige so essa linha nas copias ja salvas.
+local LINHA_ANTIGA = 'error("Ingame edior error:\\n" .. result)'
+local LINHA_NOVA = 'warn("Ingame editor: o seu macro tem um erro e foi ignorado. Corrija em Tools > Ingame macro editor.\\n" .. tostring(result))'
+local function corrigirToolsAntigos()
+    local ok, pastas = pcall(g_resources.listDirectoryFiles, "/bot", false, false)
+    if not ok or type(pastas) ~= "table" then return end
+    for _, nome in ipairs(pastas) do
+      for _, arq in ipairs({"/bot/" .. nome .. "/tools.lua", "/bot/" .. nome .. "/vBot/ingame_editor.lua"}) do
+        if g_resources.fileExists(arq) then
+            local lido, conteudo = pcall(g_resources.readFileContents, arq)
+            if lido and type(conteudo) == "string" then
+                local ini, fim = conteudo:find(LINHA_ANTIGA, 1, true)
+                if ini then
+                    local novo = conteudo:sub(1, ini - 1) .. LINHA_NOVA .. conteudo:sub(fim + 1)
+                    pcall(g_resources.writeFileContents, arq, novo)
+                end
+            end
+        end
+      end
+    end
+end
+
 function createDefaultConfigs()
+    pcall(corrigirToolsAntigos)
     local defaultConfigFiles = g_resources.listDirectoryFiles("default_configs", false, false)
     for _, configName in ipairs(defaultConfigFiles) do
         local targetDir = "/bot/" .. configName

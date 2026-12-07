@@ -27,7 +27,7 @@ for _, scripts in ipairs({storage.ingame_macros, storage.ingame_hotkeys}) do
       end
     end)
     if not status then
-      error("Ingame edior error:\n" .. result)
+      warn("Ingame editor: o seu macro tem um erro e foi ignorado. Corrija em Tools > Ingame macro editor.\n" .. tostring(result))
     end
   end
 end

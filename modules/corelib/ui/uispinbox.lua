@@ -139,24 +139,34 @@ function UISpinBox:onFocusChange(focused)
     end
 end
 
+-- BRTibia: o ajuste roda no proximo quadro; se o spinbox ja foi destruido nesse meio tempo
+-- (janela criada e fechada logo em seguida), os metodos Lua dele nao existem mais.
+local function depois(self, fn)
+    addEvent(function()
+        if not self:isDestroyed() then
+            fn()
+        end
+    end)
+end
+
 function UISpinBox:onStyleApply(styleName, styleNode)
     for name, value in pairs(styleNode) do
         if name == 'maximum' then
             self.maximum = value
-            addEvent(function()
+            depois(self, function()
                 self:setMaximum(value)
             end)
         elseif name == 'minimum' then
             self.minimum = value
-            addEvent(function()
+            depois(self, function()
                 self:setMinimum(value)
             end)
         elseif name == 'mouse-scroll' then
-            addEvent(function()
+            depois(self, function()
                 self:setMouseScroll(value)
             end)
         elseif name == 'buttons' then
-            addEvent(function()
+            depois(self, function()
                 if value then
                     self:showButtons()
                 else

@@ -104,6 +104,9 @@ local function atacarComRegras(player, c)
                     if s and ((s.mana or 0) > player:getMana() or (s.level or 0) > player:getLevel()) then ok = false end
                 end
                 if ok and r.tipo == 'runa' and not g_game.findPlayerItem(tonumber(r.id), -1) then ok = false end
+                -- so em alguns monstros (vazio = em todos) e so com o alvo ainda com X% de vida ou mais
+                if ok and type(r.so) == 'table' and next(r.so) and not r.so[alvo:getName():lower()] then ok = false end
+                if ok and (tonumber(r.vidaMin) or 0) > 0 and alvo:getHealthPercent() < tonumber(r.vidaMin) then ok = false end
                 if ok and MOTOR.reservar(grupo) then
                     if r.tipo == 'runa' then g_game.useInventoryItemWith(tonumber(r.id), alvo)
                     else g_game.talk(r.w) end
@@ -338,15 +341,79 @@ local function linhaMonstro(lista, e)
     end, 22)
 end
 
+-- "Em": em quais monstros a magia/runa e usada (r.so = {nome em minusculo = nome original}; vazio = todos)
+local function nomesEm(r)
+    local t = {}
+    if type(r.so) == 'table' then for _, v in pairs(r.so) do t[#t + 1] = v end end
+    table.sort(t)
+    return t
+end
+
+local function textoEm(r)
+    local t = nomesEm(r)
+    if #t == 0 then return 'Em: todos' end
+    if #t == 1 then return 'Em: ' .. (#t[1] > 12 and t[1]:sub(1, 11) .. '.' or t[1]) end
+    return 'Em: ' .. #t .. ' monstros'
+end
+
+local function dicaEm(r)
+    local t = nomesEm(r)
+    if #t == 0 then return 'Usada em qualquer alvo. Clique para escolher em quais monstros usar.' end
+    return 'Usada so em: ' .. table.concat(t, ', ') .. '. Clique para mudar.'
+end
+
+local function menuEm(r, botao)
+    local nomes, visto = {}, {}
+    local function add(n)
+        if n and n ~= '' and not visto[n:lower()] then visto[n:lower()] = true nomes[#nomes + 1] = n end
+    end
+    for _, e in ipairs(C().lista) do if (tonumber(e.prio) or 1) > 0 then add(e.nome) end end
+    local player = g_game.getLocalPlayer()
+    if player then
+        for _, cr in ipairs(g_map.getSpectators(player:getPosition(), false)) do
+            if cr:isMonster() then add(cr:getName()) end
+        end
+    end
+    if type(r.so) == 'table' then for _, v in pairs(r.so) do add(v) end end
+    table.sort(nomes, function(a, b) return a:lower() < b:lower() end)
+    local function atualizar()
+        if botao and not botao:isDestroyed() then
+            botao:setText(textoEm(r))
+            botao:setTooltip(dicaEm(r))
+        end
+        salvarCfg()
+    end
+    local itens = {{((type(r.so) ~= 'table' or not next(r.so)) and '[x] ' or '[  ] ') .. 'Todos os monstros', function() r.so = nil atualizar() end}, '-'}
+    for _, n in ipairs(nomes) do
+        local k = n:lower()
+        local marcado = type(r.so) == 'table' and r.so[k] ~= nil
+        itens[#itens + 1] = {(marcado and '[x] ' or '[  ] ') .. n, function()
+            if type(r.so) ~= 'table' then r.so = {} end
+            if r.so[k] then r.so[k] = nil else r.so[k] = n end
+            if not next(r.so) then r.so = nil end
+            atualizar()
+        end}
+    end
+    if #nomes == 0 then itens[#itens + 1] = {'(adicione monstros na lista acima)', function() end} end
+    UIX.menu(itens)
+end
+
 local function linhaAtaque(lista, r)
     local l = UIX.linha(lista, 22)
     UIX.check(l, '', r.ativo ~= false, function(v) r.ativo = v salvarCfg() end, 18)
     local nome = r.tipo == 'runa' and ('Runa: ' .. (r.nome or tostring(r.id))) or ('Magia: ' .. (r.nome or r.w) .. ' (' .. tostring(r.w) .. ')')
-    UIX.texto(l, nome, r.tipo == 'runa' and '#c8a8ff' or '#ff9f7f', 300)
+    local rotulo = UIX.texto(l, nome, r.tipo == 'runa' and '#c8a8ff' or '#ff9f7f', 300)
+    rotulo:setTooltip(nome)
     UIX.combo(l, {{'com 1+ monstro', 1}, {'com 2+ monstros', 2}, {'com 3+ monstros', 3}, {'com 4+ monstros', 4}, {'com 5+ monstros', 5}},
-        tonumber(r.min) or 1, function(v) r.min = v salvarCfg() end, 140)
-    UIX.combo(l, {{'perto de mim (1 sqm)', 1}, {'ate 3 sqm', 3}, {'ate 5 sqm', 5}, {'na tela (7 sqm)', 7}},
-        tonumber(r.raio) or 1, function(v) r.raio = v salvarCfg() end, 150)
+        tonumber(r.min) or 1, function(v) r.min = v salvarCfg() end, 125)
+    UIX.combo(l, {{'perto (1 sqm)', 1}, {'ate 3 sqm', 3}, {'ate 5 sqm', 5}, {'na tela (7 sqm)', 7}},
+        tonumber(r.raio) or 1, function(v) r.raio = v salvarCfg() end, 118)
+    local cv = UIX.combo(l, {{'alvo c/ qualquer vida', 0}, {'alvo c/ 30%+ de vida', 30}, {'alvo c/ 50%+ de vida', 50}, {'alvo c/ 80%+ de vida', 80}},
+        tonumber(r.vidaMin) or 0, function(v) r.vidaMin = v salvarCfg() end, 140)
+    cv:setTooltip('So usa se o alvo ainda tiver essa vida ou mais (nao gasta em monstro quase morto).')
+    local bEm
+    bEm = UIX.botao(l, textoEm(r), function() menuEm(r, bEm) end, 130)
+    bEm:setTooltip(dicaEm(r))
     UIX.botao(l, 'x', function()
         for i, x in ipairs(C().ataques) do if x == r then table.remove(C().ataques, i) break end end
         salvarCfg() montar()

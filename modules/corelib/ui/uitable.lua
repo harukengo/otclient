@@ -57,27 +57,37 @@ function UITable:onSetup()
 end
 
 -- Parse table related styles
+-- BRTibia: o ajuste roda no proximo quadro; se o widget ja foi destruido nesse meio tempo
+-- (janela criada e fechada logo em seguida), os metodos Lua dele nao existem mais.
+local function depois(self, fn)
+    addEvent(function()
+        if not self:isDestroyed() then
+            fn()
+        end
+    end)
+end
+
 function UITable:onStyleApply(styleName, styleNode)
     for name, value in pairs(styleNode) do
         if value ~= false then
             if name == 'table-data' then
-                addEvent(function()
+                depois(self, function()
                     self:setTableData(self:getParent():getChildById(value))
                 end)
             elseif name == 'column-style' then
-                addEvent(function()
+                depois(self, function()
                     self:setColumnStyle(value)
                 end)
             elseif name == 'row-style' then
-                addEvent(function()
+                depois(self, function()
                     self:setRowStyle(value)
                 end)
             elseif name == 'header-column-style' then
-                addEvent(function()
+                depois(self, function()
                     self:setHeaderColumnStyle(value)
                 end)
             elseif name == 'header-row-style' then
-                addEvent(function()
+                depois(self, function()
                     self:setHeaderRowStyle(value)
                 end)
             end

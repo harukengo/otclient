@@ -188,12 +188,16 @@ function UIMiniWindow:setupOnStart()
     if self.save then
         if oldParent and oldParent:getClassName() == 'UIMiniWindowContainer' then
             addEvent(function()
-                oldParent:order()
+                if not oldParent:isDestroyed() then
+                    oldParent:order()
+                end
             end)
         end
         if newParent and newParent:getClassName() == 'UIMiniWindowContainer' and newParent ~= oldParent then
             addEvent(function()
-                newParent:order()
+                if not newParent:isDestroyed() then
+                    newParent:order()
+                end
             end)
         end
     end

@@ -19,7 +19,7 @@ UI.Button("Ingame script editor", function(newText)
         end
       end)
       if not status then
-        error("Ingame edior error:\n" .. result)
+        warn("Ingame editor: o seu script tem um erro e foi ignorado. Corrija no Ingame script editor.\n" .. tostring(result))
       end
     end
   end
