@@ -1629,10 +1629,12 @@ function janelaHunts()
         local filtro = janelaH.busca:getText():lower()
         local lv = tonumber(janelaH.nivel:getText()) or 999
         local soMeu = janelaH.soMeu:isChecked()
-        local sel = {}
+        local souVip = janelaH.souVip:isChecked()
+        local sel, escondidasVip = {}, 0
         for _, h in ipairs(hs) do
             local ok = true
             if soMeu then ok = h.lvl <= lv + 15 and h.lvl >= lv * 0.35 end
+            if ok and h.vip and not souVip then ok = false escondidasVip = escondidasVip + 1 end
             if ok and filtro ~= '' then ok = h.mons:lower():find(filtro, 1, true) ~= nil end
             if ok then sel[#sel + 1] = h end
         end
@@ -1652,11 +1654,13 @@ function janelaHunts()
             c.nivel:setTooltip('Level sugerido (estimativa pelo monstro mais forte)')
             c.monstros:setText(h.mons)
             local function mil(n) return tostring(n):reverse():gsub('(%d%d%d)', '%1.'):reverse():gsub('^%.', '') end
-            c.info:setText(string.format('%s%s  |  refil a %d sqm  |  ~%s xp/volta%s',
+            c.info:setText(string.format('%s%s%s  |  refil a %d sqm  |  ~%s xp/volta%s', h.vip and '[VIP] ' or '',
                 h.npc, h.cidade ~= '' and (' (' .. h.cidade .. ')') or '', h.ida, mil(h.exp), h.porta and '  |  porta' or ''))
+            if h.vip then c.info:setColor('#ffd060') end
             c:setTooltip(string.format('Area em %d, %d, %d (andar %d)\nRefil no NPC %s%s\nRota real: %d sqm da hunt ate o NPC e %d sqm de volta\n~%s xp por volta\nMonstros: %s%s',
                 h.x, h.y, h.z, h.z, h.npc, h.cidade ~= '' and (' (' .. h.cidade .. ')') or '', h.ida, h.volta, mil(h.exp), h.mons,
-                h.porta and '\nTem porta no caminho: o cavebot tenta abrir; se nao abrir para voce, ele avisa e para.' or ''))
+                (h.porta and '\nTem porta no caminho: o cavebot tenta abrir; se nao abrir para voce, ele avisa e para.' or '')
+                .. (h.vip and '\nPorta so para VIP no caminho.' or '')))
             c.ver.onClick = function() irPara(h, false) end
             if h.acoes then
                 c.cacar:setVisible(true)
@@ -1684,8 +1688,9 @@ function janelaHunts()
             end
             c.onDoubleClick = function() irPara(h, false) end
         end
-        janelaH.contagem:setText(string.format('%d caca(s) prontas com rota real ate o refil  (de %d)%s', #sel, #hs,
-            #sel > 60 and ' - mostrando as 60 primeiras' or ''))
+        janelaH.contagem:setText(string.format('%d caca(s) prontas com rota real ate o refil  (de %d)%s%s', #sel, #hs,
+            #sel > 60 and ' - mostrando as 60 primeiras' or '',
+            escondidasVip > 0 and string.format(' - %d so para VIP escondidas', escondidasVip) or ''))
         if #sel == 0 then
             local l = g_ui.createWidget('CbHuntVazio', lista)
             l:setText('Nenhuma area com esse filtro. Desmarque "So do meu level" ou mude o nome do monstro.')
@@ -1695,6 +1700,8 @@ function janelaHunts()
     janelaH.nivel.onTextChange = preencher
     janelaH.ordem.onOptionChange = preencher
     janelaH.soMeu.onCheckChange = preencher
+    janelaH.souVip:setChecked(g_settings.getBoolean('brtSouVip', false))
+    janelaH.souVip.onCheckChange = function(_, v) g_settings.set('brtSouVip', v) preencher() end
     janelaH.fechar.onClick = function() janelaH:destroy() janelaH = nil end
     preencher()
     janelaH:raise()

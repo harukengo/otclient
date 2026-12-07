@@ -184,7 +184,7 @@ function CAMINHO.buscar(origem, alvos, callback, opcoes)
             local cands = {}
             local dn = dist(n.pos, alvoRef)
             for _, p in ipairs(porAndar[n.pos.z] or {}) do
-                if p.chega and not usadas[p] then
+                if p.chega and not usadas[p] and not (opcoes.evitar and opcoes.evitar[p.t]) then
                     local d = dist(n.pos, p)
                     if d <= 160 and (p.t ~= 'P' or d <= 60 or dist(p, alvoRef) <= 40) then
                         local s = d + heur(p.chega, alvoRef)

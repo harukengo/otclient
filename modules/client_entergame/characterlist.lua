@@ -648,7 +648,7 @@ function CharacterList.terminate()
 
     if loadBox then
         g_game.cancelLogin()
-        loadBox:destroy()
+        if not loadBox:isDestroyed() then loadBox:destroy() end
         loadBox = nil
     end
 
@@ -936,7 +936,7 @@ end
 
 function CharacterList.destroyLoadBox()
     if loadBox then
-        loadBox:destroy()
+        if not loadBox:isDestroyed() then loadBox:destroy() end
         loadBox = nil
     end
     destroyCreateAccount()

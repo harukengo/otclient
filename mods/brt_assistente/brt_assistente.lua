@@ -825,7 +825,13 @@ function cacar(h, nome)
     local lvl = player and player:getLevel() or 8
     local avisos = {}
     if h.lvl > lvl + 10 then avisos[#avisos + 1] = 'ATENCAO: area acima do seu level (sugerido ~' .. h.lvl .. ').' end
+    if h.vip then avisos[#avisos + 1] = 'ATENCAO: a rota passa por porta so para VIP. Sem VIP o cavebot para nela.' end
     if h.porta then avisos[#avisos + 1] = 'A rota passa por porta(s): o cavebot sempre tenta abrir; se o servidor recusar (chave, level, quest, VIP) ele para e avisa.' end
+    local usaCorda = false
+    for _, a in ipairs(h.acoes or {}) do if a:find('^usewith:3003,') then usaCorda = true break end end
+    if usaCorda and not CAVE.temFerramenta(3003) then
+        avisos[#avisos + 1] = 'ATENCAO: a rota usa corda e nao achei a sua corda na mochila (confira o id na aba Cavebot).'
+    end
     local pp = player and player:getPosition()
     if pp and h.x and (pp.z ~= h.z or math.max(math.abs(pp.x - h.x), math.abs(pp.y - h.y)) > 30) then
         avisos[#avisos + 1] = 'Voce esta longe: o cavebot tenta calcular o caminho ate a hunt (escadas, cordas, portas, teleportes).\n'

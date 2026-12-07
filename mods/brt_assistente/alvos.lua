@@ -299,11 +299,12 @@ local function tick(player, pausado)
             g_game.attack(novo)
         end
         alvo = novo
-        -- alvo que nao perde vida ha 40 s (preso, atras de algo, imune): ignora por 60 s para nao travar o cavebot
+        -- alvo que nao chega a uma vida mais baixa ha 45 s (preso, atras de algo, imune ou que se cura mais
+        -- rapido do que apanha): ignora por 60 s para nao travar o cavebot
         local hp = novo:getHealthPercent()
-        if vigia.id ~= novo:getId() or vigia.hp ~= hp then
+        if vigia.id ~= novo:getId() or hp < vigia.hp then
             vigia = {id = novo:getId(), hp = hp, t = t}
-        elseif t - vigia.t > 40000 then
+        elseif t - vigia.t > 45000 then
             ignorados[novo:getId()] = t + 60000
             vigia = {}
             alvo = nil

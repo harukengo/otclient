@@ -512,7 +512,7 @@ CbHuntsJanela < MainWindow
 
   TextEdit
     id: busca
-    width: 150
+    width: 120
     anchors.verticalCenter: lblBusca.verticalCenter
     anchors.left: lblBusca.right
     margin-left: 6
@@ -539,17 +539,27 @@ CbHuntsJanela < MainWindow
     !text: tr('So do meu level')
     checked: true
     font: verdana-11px-rounded
-    width: 130
+    width: 118
     anchors.verticalCenter: lblBusca.verticalCenter
     anchors.left: nivel.right
     margin-left: 14
 
   ComboBox
     id: ordem
-    width: 170
+    width: 150
     anchors.verticalCenter: lblBusca.verticalCenter
     anchors.left: soMeu.right
     margin-left: 6
+
+  CheckBox
+    id: souVip
+    !text: tr('Sou VIP')
+    !tooltip: tr('Marque se voce e VIP: mostra tambem as hunts que passam por porta so para VIP')
+    font: verdana-11px-rounded
+    width: 76
+    anchors.verticalCenter: lblBusca.verticalCenter
+    anchors.left: ordem.right
+    margin-left: 8
 
   Button
     id: fechar

@@ -45,6 +45,7 @@ local function ferramenta(idPedido)
     end
     return g_game.findPlayerItem(idPedido, -1)
 end
+function CAVE.temFerramenta(id) return ferramenta(id) ~= nil end
 
 ---------------------------------------------------------------- portas
 -- o cavebot sempre tenta abrir; se o servidor recusar (level, quest, chave, VIP) ele avisa e para
@@ -261,42 +262,79 @@ local function passosDoCaminho(res)
     return r
 end
 
+-- outros waypoints para tentar quando nao acha caminho ate o primeiro (os mais perto, espalhados pela rota)
+local function alternativos(principal, pp)
+    local cands = {}
+    for i, a in ipairs(acoes) do
+        if a.tipo == 'goto' and a.pos and i ~= principal then
+            cands[#cands + 1] = {i = i, c = MOTOR.dist(a.pos, pp) + math.abs(a.pos.z - pp.z) * 25}
+        end
+    end
+    table.sort(cands, function(x, y) return x.c < y.c end)
+    local r, usados = {}, {acoes[principal] and acoes[principal].pos}
+    for _, c in ipairs(cands) do
+        local p = acoes[c.i].pos
+        local longe = true
+        for _, u in ipairs(usados) do if u and u.z == p.z and MOTOR.dist(u, p) < 15 then longe = false break end end
+        if longe then
+            r[#r + 1] = c.i
+            usados[#usados + 1] = p
+            if #r >= 3 then break end
+        end
+    end
+    return r
+end
+
 -- calcula o caminho (com escadas/cordas/portas/teleportes) ate o passo "alvoIdx" da rota
+-- (se nao achar, tenta outros pontos da rota antes de desistir)
 local function aproximar(alvoIdx)
     local CAM = modules.brt_cavebot and modules.brt_cavebot.CAMINHO
-    local alvo = acoes[alvoIdx]
     local player = g_game.getLocalPlayer()
-    if not CAM or not CAM.buscar or not alvo or not alvo.pos or not player then return false end
+    if not CAM or not CAM.buscar or not acoes[alvoIdx] or not acoes[alvoIdx].pos or not player then return false end
     tentativasAprox = tentativasAprox + 1
     if tentativasAprox > 4 then
         aviso('nao consegui chegar na rota da hunt. Leve o personagem para perto dela e ligue de novo.')
         CAVE.ligar(false)
         return true
     end
+    local pp = player:getPosition()
+    if not pp then return false end
     cancelarAprox()
     buscando = MOTOR.agora()
     indice, estado = alvoIdx, {}
     local minha = geracaoBusca
-    local pp = player:getPosition()
-    if not pp then buscando = false return false end
-    status('Calculando caminho ate a rota...')
-    CAM.buscar(copiaPos(pp), {copiaPos(alvo.pos)}, function(res, porque)
-        if minha ~= geracaoBusca then return end
-        buscando = false
-        local c = C()
-        if not c or not c.ligado then return end
-        if not res then
-            local d = MOTOR.dist(pp, alvo.pos)
-            aviso(string.format('nao achei caminho andando ate a rota (%d sqm, andar %d -> %d; pode precisar de barco). '
-                .. 'Va para perto de %d, %d, %d e ligue de novo.', d, pp.z, alvo.pos.z, alvo.pos.x, alvo.pos.y, alvo.pos.z))
-            CAVE.ligar(false)
-            return
-        end
-        local r = passosDoCaminho(res)
-        if #r == 0 then return end
-        extras, extraIdx, estado = r, 1, {}
-        status(string.format('Indo ate a rota (%d passos)', #r))
-    end, {maxExpandir = 150, dono = 'cave'})
+    local semCorda = not ferramenta(CORDA_PADRAO)
+    local fila = {alvoIdx}
+    for _, i in ipairs(alternativos(alvoIdx, pp)) do fila[#fila + 1] = i end
+    local primeiro = acoes[alvoIdx].pos
+    local function tentar(k)
+        local idx = fila[k]
+        local alvo = acoes[idx]
+        status(string.format('Calculando caminho ate a rota%s...', k > 1 and (' (tentativa ' .. k .. ')') or ''))
+        buscando = MOTOR.agora()
+        CAM.buscar(copiaPos(pp), {copiaPos(alvo.pos)}, function(res, porque)
+            if minha ~= geracaoBusca then return end
+            local c = C()
+            if not c or not c.ligado then buscando = false return end
+            if not res then
+                if fila[k + 1] then return tentar(k + 1) end
+                buscando = false
+                aviso(string.format('nao achei caminho andando ate a rota (%d sqm, andar %d -> %d; pode precisar de barco). '
+                    .. 'Va para perto de %d, %d, %d e ligue de novo.%s', MOTOR.dist(pp, primeiro), pp.z, primeiro.z,
+                    primeiro.x, primeiro.y, primeiro.z,
+                    semCorda and ' (Sem corda na mochila: caminhos que precisam de corda ficaram de fora.)' or ''))
+                CAVE.ligar(false)
+                return
+            end
+            buscando = false
+            local r = passosDoCaminho(res)
+            indice = idx
+            if #r == 0 then return end
+            extras, extraIdx, estado = r, 1, {}
+            status(string.format('Indo ate a rota (%d passos)', #r))
+        end, {maxExpandir = 150, dono = 'cave', evitar = semCorda and {R = true} or nil})
+    end
+    tentar(1)
     return true
 end
 
