@@ -89,9 +89,21 @@ function MOTOR.temEstado(player, flag)
     return math.floor(st / flag) % 2 == 1
 end
 
+-- Vida em %. O protocolo 8.60 manda vida/maximo em 16 bits: com mais de 65535 de vida (comum neste servidor)
+-- os numeros chegam "cortados" e a conta da errado (ex.: 313%). A % da criatura vem certa do servidor, entao
+-- quando a conta nao bate com ela (ou passa de 100), vale a % da criatura.
 function MOTOR.hp(player)
-    local m = player:getMaxHealth()
-    return m > 0 and player:getHealth() * 100 / m or 100
+    local m, h = player:getMaxHealth(), player:getHealth()
+    local p = player:getHealthPercent()
+    if m <= 0 or h > m then return p end
+    local conta = h * 100 / m
+    if p and p > 0 and math.abs(conta - p) > 5 then return p end
+    return conta
+end
+
+-- morto de verdade (a vida "cortada" pode chegar 0 mesmo vivo)
+function MOTOR.morto(player)
+    return player:getHealth() <= 0 and player:getHealthPercent() <= 0
 end
 
 function MOTOR.mp(player)

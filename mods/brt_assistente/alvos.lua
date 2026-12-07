@@ -263,7 +263,7 @@ function ALVOS.alvo() return alvo end
 local ultimoTick = 0
 local function tick(player, pausado)
     local c = C()
-    if not c or not c.ligado or pausado or player:getHealth() <= 0 then
+    if not c or not c.ligado or pausado or MOTOR.morto(player) then
         alvo = nil
         if not c or not c.ligado then corpos, lootAtual = {}, nil end
         return

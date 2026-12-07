@@ -154,6 +154,7 @@ local function waypointMaisPerto(lim)
     local player = g_game.getLocalPlayer()
     if not player then return 1 end
     local pp = player:getPosition()
+    if not pp then return 1 end
     local melhor, md = 1, nil
     for i, a in ipairs(acoes) do
         if lim and i >= lim then break end
@@ -206,6 +207,7 @@ local function waypointGlobal(lim)
     local player = g_game.getLocalPlayer()
     if not player then return 1 end
     local pp = player:getPosition()
+    if not pp then return 1 end
     local melhor, md = 1, nil
     for i, a in ipairs(acoes) do
         if lim and i >= lim then break end
@@ -270,6 +272,7 @@ local function aproximar(alvoIdx)
     indice, estado = alvoIdx, {}
     local minha = geracaoBusca
     local pp = player:getPosition()
+    if not pp then buscando = false return false end
     status('Calculando caminho ate a rota...')
     CAM.buscar(copiaPos(pp), {copiaPos(alvo.pos)}, function(res, porque)
         if minha ~= geracaoBusca then return end
@@ -277,7 +280,9 @@ local function aproximar(alvoIdx)
         local c = C()
         if not c or not c.ligado then return end
         if not res then
-            aviso('nao achei caminho ate a rota (' .. tostring(porque) .. '). Va para perto da hunt e ligue de novo.')
+            local d = MOTOR.dist(pp, alvo.pos)
+            aviso(string.format('nao achei caminho andando ate a rota (%d sqm, andar %d -> %d; pode precisar de barco). '
+                .. 'Va para perto de %d, %d, %d e ligue de novo.', d, pp.z, alvo.pos.z, alvo.pos.x, alvo.pos.y, alvo.pos.z))
             CAVE.ligar(false)
             return
         end
@@ -294,11 +299,20 @@ local function comecar()
     tentativasAprox, pulosSeguidos = 0, 0
     cancelarAprox()
     local player = g_game.getLocalPlayer()
-    if not player then return irPara(1) end
-    local pp = player:getPosition()
+    local pp = player and g_game.isOnline() and player:getPosition()
+    if not pp then return irPara(1) end
     -- com supplies em dia comeca pela parte da caca (antes do label de refil), senao pode ser qualquer ponto
     local lim = labels.BRT_refil
     if lim and next(g_game.getContainers()) ~= nil and not suppliesOk() then lim = nil end
+    -- mas se o personagem esta bem mais perto da parte do refil (ex.: na cidade, perto do NPC), entra por ela
+    if lim then
+        local function custo(k)
+            local b = acoes[k]
+            if not b or not b.pos then return math.huge end
+            return MOTOR.dist(b.pos, pp) + math.abs(b.pos.z - pp.z) * 25
+        end
+        if custo(waypointGlobal()) + 40 < custo(waypointGlobal(lim)) then lim = nil end
+    end
     local i = waypointMaisPerto(lim)
     local a = acoes[i]
     if a and a.pos and a.pos.z == pp.z then
@@ -678,7 +692,7 @@ end
 
 local function tick(player, pausado)
     local c = C()
-    if not c or not c.ligado or pausado or player:getHealth() <= 0 then return end
+    if not c or not c.ligado or pausado or MOTOR.morto(player) then return end
     if #acoes == 0 then
         if not CAVE.carregar(c.projeto) then
             aviso('escolha um cavebot salvo no editor do mapa.')
@@ -792,7 +806,7 @@ montar = function()
     local s1 = UIX.secao(col, 'Cavebot')
     local l1 = UIX.linha(s1, 24)
     UIX.check(l1, 'Cavebot ligado', c.ligado, function(v) CAVE.ligar(v) end, 130)
-    UIX.texto(l1, 'Cavebot:')
+    UIX.texto(l1, 'Cavebot:', nil, 64)
     local ops = {{'(escolha)', ''}}
     for _, n in ipairs(CAVE.projetos()) do ops[#ops + 1] = {n, n} end
     UIX.combo(l1, ops, c.projeto or '', function(v)
@@ -831,9 +845,11 @@ montar = function()
     ep:setTooltip('Id da pa que voce usa (pode por mais de um, separados por virgula). Padrao: 3457')
     UIX.texto(l3, '(mais de um: separe por virgula)', '#8a8a8a')
     local s3 = UIX.secao(col, 'Como usar', '#ffffff22')
-    UIX.texto(s3, 'Como usar: risque a hunt no mapa, gere os waypoints e o refil, salve, escolha aqui e ligue.\n'
-        .. 'O cavebot espera os Alvos (ataque e loot) e compra no NPC do refil o que faltar ate o maximo.\n'
-        .. 'Areas proibidas e pontos especiais (esperar respawn, puxar) sao marcados no mapa.', '#8a8a8a')
+    UIX.texto(s3, 'Mais facil: clique em "Cacas prontas", escolha uma hunt e aperte Cacar (ja vem com caca e refil).\n'
+        .. 'Ou risque a sua hunt no mapa, gere os waypoints e o refil, salve, escolha aqui e ligue.\n'
+        .. 'Se o personagem estiver longe da rota, o cavebot calcula o caminho ate ela (escadas, cordas, portas).\n'
+        .. 'Portas: ele sempre tenta abrir; se o servidor recusar (chave, level, quest, VIP), avisa e para.\n'
+        .. 'O cavebot espera os Alvos (ataque e loot) e compra no NPC do refil o que faltar ate o maximo.', '#8a8a8a')
 end
 
 function CAVE.criarPainel(cont)
@@ -851,6 +867,8 @@ function CAVE.iniciar()
         for k, v in pairs(CAVE.padrao()) do if cfg.cave[k] == nil then cfg.cave[k] = v end end
         cfg.cave.ligado = false   -- nunca liga sozinho ao entrar
     end
+    cancelarAprox()
+    ultimoStatus = 'Desligado'
     acoes, labels, indice, estado = {}, {}, 1, {}
     MOTOR.registrar('cave', 40, tick)
     connect(g_game, {onOpenNpcTrade = aoAbrirTrade, onPlayerGoods = aoGoods, onTextMessage = aoMsgPorta, onTalk = aoFalaPorta})

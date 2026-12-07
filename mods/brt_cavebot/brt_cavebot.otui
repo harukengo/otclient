@@ -459,10 +459,11 @@ CbHuntCartao < UIWidget
     !text: tr('Cacar')
     !tooltip: tr('Comeca a cacar aqui agora: liga cura, alvos (estes monstros) e o cavebot com a volta e o refil prontos')
     font: verdana-11px-rounded
-    color: #102010
-    image-color: #60d070
+    color: #8dff9a
     width: 70
     height: 22
+    $hover:
+      color: #ffffff
     anchors.right: parent.right
     anchors.verticalCenter: parent.verticalCenter
     margin-right: 6

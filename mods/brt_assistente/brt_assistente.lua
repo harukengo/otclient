@@ -114,7 +114,7 @@ local function falar(w) g_game.talk(w) end
 -- cura e suporte: roda dentro do motor unico (motor.lua), com os grupos de exhaust compartilhados
 local function tickCura(player, pausado)
     if not cfg then return end
-    local hp = pct(player:getHealth(), player:getMaxHealth())
+    local hp = MOTOR.hp(player)
     local mp = pct(player:getMana(), player:getMaxMana())
     local t = agora()
 
@@ -124,7 +124,7 @@ local function tickCura(player, pausado)
         bh:setPercent(math.floor(hp)) bh:setText(string.format('HP %d%%', hp))
         bm:setPercent(math.floor(mp)) bm:setText(string.format('MP %d%%', mp))
     end
-    if not cfg.ligado or pausado or player:getHealth() <= 0 then return end
+    if not cfg.ligado or pausado or MOTOR.morto(player) then return end
 
     -- 1) magia de cura: menor limite primeiro
     if MOTOR.livre('cura') then
@@ -825,7 +825,12 @@ function cacar(h, nome)
     local lvl = player and player:getLevel() or 8
     local avisos = {}
     if h.lvl > lvl + 10 then avisos[#avisos + 1] = 'ATENCAO: area acima do seu level (sugerido ~' .. h.lvl .. ').' end
-    if h.porta then avisos[#avisos + 1] = 'A rota passa por porta(s): o cavebot tenta abrir; se for de level/quest ele para e avisa.' end
+    if h.porta then avisos[#avisos + 1] = 'A rota passa por porta(s): o cavebot sempre tenta abrir; se o servidor recusar (chave, level, quest, VIP) ele para e avisa.' end
+    local pp = player and player:getPosition()
+    if pp and h.x and (pp.z ~= h.z or math.max(math.abs(pp.x - h.x), math.abs(pp.y - h.y)) > 30) then
+        avisos[#avisos + 1] = 'Voce esta longe: o cavebot tenta calcular o caminho ate a hunt (escadas, cordas, portas, teleportes).\n'
+            .. 'Se precisar de barco ou de outra ilha, ele avisa: va ate perto da hunt (botao Ver no mapa) e ligue de novo.'
+    end
     local temSupply = #((cfg.cave and cfg.cave.supplies) or {}) > 0
     local texto = string.format('Cacar em %s?\n\nMonstros: %s\nRefil: %s%s (%d sqm)\nLevel sugerido: ~%d\n\n'
         .. 'Vai ligar: cura, alvos (estes monstros + loot) e cavebot.%s%s',

@@ -1649,10 +1649,11 @@ function janelaHunts()
             c.nivel:setTooltip('Level sugerido (estimativa pelo monstro mais forte)')
             c.monstros:setText(h.mons)
             local function mil(n) return tostring(n):reverse():gsub('(%d%d%d)', '%1.'):reverse():gsub('^%.', '') end
-            c.info:setText(string.format('Refil %s%s  -  %d sqm ate o refil  -  ~%s xp por volta',
-                h.npc, h.cidade ~= '' and (' (' .. h.cidade .. ')') or '', h.ida, mil(h.exp)))
-            c:setTooltip(string.format('Area em %d, %d, %d (andar %d)\nRota real: %d sqm da hunt ate o %s e %d sqm de volta\nMonstros: %s',
-                h.x, h.y, h.z, h.z, h.ida, h.npc, h.volta, h.mons))
+            c.info:setText(string.format('%s%s  |  refil a %d sqm  |  ~%s xp/volta%s',
+                h.npc, h.cidade ~= '' and (' (' .. h.cidade .. ')') or '', h.ida, mil(h.exp), h.porta and '  |  porta' or ''))
+            c:setTooltip(string.format('Area em %d, %d, %d (andar %d)\nRefil no NPC %s%s\nRota real: %d sqm da hunt ate o NPC e %d sqm de volta\n~%s xp por volta\nMonstros: %s%s',
+                h.x, h.y, h.z, h.z, h.npc, h.cidade ~= '' and (' (' .. h.cidade .. ')') or '', h.ida, h.volta, mil(h.exp), h.mons,
+                h.porta and '\nTem porta no caminho: o cavebot tenta abrir; se nao abrir para voce, ele avisa e para.' or ''))
             c.ver.onClick = function() irPara(h, false) end
             if h.acoes then
                 c.cacar:setVisible(true)
@@ -1678,7 +1679,6 @@ function janelaHunts()
                 c.cacar:setVisible(false)
                 c.comecar.onClick = function() irPara(h, true) end
             end
-            if h.porta then c.info:setText(c.info:getText() .. '  -  tem porta') end
             c.onDoubleClick = function() irPara(h, false) end
         end
         janelaH.contagem:setText(string.format('%d caca(s) prontas com rota real ate o refil  (de %d)%s', #sel, #hs,

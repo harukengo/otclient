@@ -133,7 +133,7 @@ local function tick(player, pausado)
         if painel and painel:isVisible() then HUNT.atualizar() end
     end
     -- seguranca
-    if player:getHealth() > 0 and c.alarmeHp and MOTOR.hp(player) <= (tonumber(c.alarmeHp) or 0) then
+    if not MOTOR.morto(player) and c.alarmeHp and MOTOR.hp(player) <= (tonumber(c.alarmeHp) or 0) then
         alarme('hp', string.format('HP baixo (%d%%)', MOTOR.hp(player)))
     end
     if (c.alarmePlayer or c.alarmePk) and t - (HUNT.ultimaVarredura or 0) >= 500 then
