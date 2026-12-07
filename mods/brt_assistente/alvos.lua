@@ -12,6 +12,7 @@ local ultimoPasso = 0
 local mortos = {}          -- {nome, pos, t}: monstros atacados que morreram (esperando a msg de loot)
 local corpos = {}          -- fila de corpos para abrir {pos, nome, t}
 local lootAtual            -- {pos, t, aberto, cont, ultimoMove}
+local autoloot = {}        -- {t, nomes}: o que o Autoloot do servidor ja pegou ("AutoLoot Colleted: ...")
 local ignorados = {}       -- [id da criatura] = ate quando ignorar (alvo que nao toma dano: preso, atras de algo)
 local vigia = {}           -- {id, hp, t}: ultima vez que a vida do alvo mudou
 local painel
@@ -24,7 +25,7 @@ end
 
 function ALVOS.padrao()
     return {ligado = false, todos = true, modo = 'perseguir', distancia = 3, lista = {}, ataques = {},
-        loot = {ligado = true, valorMin = 100, gold = true, ids = ''}}
+        loot = {ligado = true, valorMin = 100, gold = true, ids = '', pular = true}}
 end
 
 -- areas proibidas do cavebot atual (nao ataca nem vai atras de monstro la dentro)
@@ -107,6 +108,8 @@ local function atacarComRegras(player, c)
                 -- so em alguns monstros (vazio = em todos) e so com o alvo ainda com X% de vida ou mais
                 if ok and type(r.so) == 'table' and next(r.so) and not r.so[alvo:getName():lower()] then ok = false end
                 if ok and (tonumber(r.vidaMin) or 0) > 0 and alvo:getHealthPercent() < tonumber(r.vidaMin) then ok = false end
+                -- mana guardada para a cura (perfil da vocacao): so ataca com magia acima de X% de mana
+                if ok and r.tipo == 'magia' and (tonumber(r.manaMin) or 0) > 0 and MOTOR.mp(player) < tonumber(r.manaMin) then ok = false end
                 if ok and MOTOR.reservar(grupo) then
                     if r.tipo == 'runa' then g_game.useInventoryItemWith(tonumber(r.id), alvo)
                     else g_game.talk(r.w) end
@@ -189,8 +192,12 @@ local function tickLoot(player, c)
         local pp0 = player:getPosition()
         while corpos[1] and (t - corpos[1].t > 30000 or not corpos[1].pos or corpos[1].pos.z ~= pp0.z
             or MOTOR.dist(corpos[1].pos, pp0) > 8) do table.remove(corpos, 1) end
-        local cp = table.remove(corpos, 1)
+        local cp = corpos[1]
         if not cp then return end
+        -- espera um instante: a mensagem do Autoloot do servidor pode chegar logo depois da "Loot of"
+        if cp.itens and t - cp.t < 500 then return end
+        table.remove(corpos, 1)
+        if cp.itens and c.loot.pular ~= false and not ALVOS.corpoValeAPena(cp.itens, c, cp.t) then return end
         lootAtual = {pos = cp.pos, t = t, nome = cp.nome}
     end
     local L = lootAtual
@@ -233,6 +240,48 @@ local function tickLoot(player, c)
     terminarLoot()
 end
 
+-- nomes dos itens de "Loot of a dragon: 45 gold coins, a dragon ham, 3 dragon scales." (minusculo, singular)
+local MOEDAS = {['gold coin'] = true, ['platinum coin'] = true, ['crystal coin'] = true}
+local function singular(n)
+    local P = BRT_PRECOS_NOME or {}
+    if P[n] or MOEDAS[n] then return n end
+    local cands = {n:gsub('ies$', 'y'), (n:gsub('es$', '')), (n:gsub('s$', '')), (n:gsub('^pieces of ', 'piece of '))}
+    for _, c2 in ipairs(cands) do if type(c2) == 'string' and (P[c2] or MOEDAS[c2]) then return c2 end end
+    return n
+end
+function ALVOS.itensDoLoot(resto)
+    local r = {}
+    if type(resto) ~= 'string' then return r end
+    resto = resto:gsub('%.%s*$', '')
+    for parte in resto:gmatch('[^,]+') do
+        local n = parte:lower():gsub('^%s+', ''):gsub('%s+$', '')
+        -- "a club", "3 spears", "10x gold coins" (Autoloot), "nothing" / "nothing gold coins"
+        n = n:gsub('^an? ', ''):gsub('^%d+x? ', '')
+        if n ~= '' and not n:find('^nothing') and #r < 40 then r[#r + 1] = singular(n) end
+    end
+    return r
+end
+-- o corpo tem algo que vale abrir? (tira o que o Autoloot do servidor ja pegou perto da hora da morte)
+function ALVOS.corpoValeAPena(itens, c, tMorte)
+    if (c.loot.ids or ''):find('%d') then return true end    -- lista propria de ids: abre sempre
+    local pegos = {}
+    for _, a in ipairs(autoloot) do
+        if math.abs(a.t - tMorte) < 2500 then for n in pairs(a.nomes) do pegos[n] = true end end
+    end
+    local minimo = tonumber(c.loot.valorMin) or 100
+    for _, n in ipairs(itens) do
+        if not pegos[n] then
+            if MOEDAS[n] then
+                if c.loot.gold ~= false then return true end
+            else
+                local preco = BRT_PRECOS_NOME and BRT_PRECOS_NOME[n]
+                if preco and preco >= minimo then return true end
+            end
+        end
+    end
+    return false
+end
+
 -- mensagem de loot do servidor: "Loot of a dragon: ..."
 -- o servidor manda "Loot of ..." no canal Loot (ou no Server Log): ouve os dois
 local aoTexto
@@ -241,6 +290,14 @@ aoTexto = function(mode, texto)
     local c = C()
     if not c or not c.ligado or not c.loot.ligado or type(texto) ~= 'string' then return end
     local primeira = texto:match('^[^\n]*')
+    local pego = primeira:match('^AutoLoot Coll?ected:%s*(.*)$')
+    if pego then
+        local nomes = {}
+        for _, e in ipairs(ALVOS.itensDoLoot(pego)) do nomes[e] = true end
+        autoloot[#autoloot + 1] = {t = MOTOR.agora(), nomes = nomes}
+        if #autoloot > 10 then table.remove(autoloot, 1) end
+        return
+    end
     local nome, resto = primeira:match('^Loot of an? ([^:]+): (.*)$')
     if not nome then nome, resto = primeira:match('^Loot of ([^:]+): (.*)$') end
     if not nome then return end
@@ -250,7 +307,7 @@ aoTexto = function(mode, texto)
         local m = mortos[i]
         if t - m.t < 4000 and m.nome:lower() == nome:lower() then
             table.remove(mortos, i)
-            if m.pos and #corpos < 8 then corpos[#corpos + 1] = {pos = m.pos, nome = m.nome, t = t} end
+            if m.pos and #corpos < 8 then corpos[#corpos + 1] = {pos = m.pos, nome = m.nome, t = t, itens = ALVOS.itensDoLoot(resto)} end
             return
         end
     end
@@ -302,12 +359,12 @@ local function tick(player, pausado)
             g_game.attack(novo)
         end
         alvo = novo
-        -- alvo que nao chega a uma vida mais baixa ha 45 s (preso, atras de algo, imune ou que se cura mais
+        -- alvo que nao chega a uma vida mais baixa ha 25 s (preso, atras de algo, imune ou que se cura mais
         -- rapido do que apanha): ignora por 60 s para nao travar o cavebot
         local hp = novo:getHealthPercent()
         if vigia.id ~= novo:getId() or hp < vigia.hp then
             vigia = {id = novo:getId(), hp = hp, t = t}
-        elseif t - vigia.t > 45000 then
+        elseif t - vigia.t > 25000 then
             ignorados[novo:getId()] = t + 60000
             vigia = {}
             alvo = nil
@@ -502,6 +559,8 @@ montar = function()
     local l5 = UIX.linha(s4, 22)
     UIX.texto(l5, 'Pegar sempre (ids, separados por virgula):')
     UIX.edit(l5, c.loot.ids or '', 300, function(t) c.loot.ids = t salvarCfg() end)
+    local l6 = UIX.linha(s4, 22)
+    UIX.check(l6, 'Pular corpo sem item que valha (le o "Loot of" e o que o Autoloot ja pegou)', c.loot.pular ~= false, function(v) c.loot.pular = v salvarCfg() end, 440)
     UIX.texto(s4, 'O loot vai para a ultima bag aberta que tiver espaco. Os precos sao os que os NPCs do servidor pagam.', '#8a8a8a')
 end
 
@@ -522,7 +581,7 @@ function ALVOS.iniciar()
         for k, v in pairs(p) do if cfg.alvos[k] == nil then cfg.alvos[k] = v end end
         if type(cfg.alvos.loot) ~= 'table' then cfg.alvos.loot = p.loot end
     end
-    alvo, corpos, mortos, lootAtual, ignorados, vigia = nil, {}, {}, nil, {}, {}
+    alvo, corpos, mortos, lootAtual, ignorados, vigia, autoloot = nil, {}, {}, nil, {}, {}, {}
     MOTOR.registrar('alvos', 30, tick)
     connect(g_game, {onTalk = aoFalarLoot})
     connect(g_game, {onTextMessage = aoTexto})
@@ -532,7 +591,7 @@ function ALVOS.parar()
     MOTOR.remover('alvos')
     disconnect(g_game, {onTalk = aoFalarLoot})
     disconnect(g_game, {onTextMessage = aoTexto})
-    alvo, corpos, mortos, lootAtual = nil, {}, {}, nil
+    alvo, corpos, mortos, lootAtual, autoloot = nil, {}, {}, nil, {}
     painel = nil
 end
 

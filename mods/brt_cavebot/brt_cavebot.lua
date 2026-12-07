@@ -1741,7 +1741,7 @@ function janelaHunts()
             local cor = dif <= -30 and '#4caf50' or dif <= 0 and '#8bc34a' or dif <= 10 and '#e0b030' or '#e05040'
             c.nivel:setText(tostring(h.lvl))
             c.nivel:setBackgroundColor(cor)
-            c.nivel:setTooltip('Level sugerido (estimativa pelo monstro mais forte)')
+            c.nivel:setTooltip('Level sugerido (monstro mais forte da caca e do caminho ate o NPC e o templo)')
             c.monstros:setText(h.mons)
             local function mil(n) return tostring(n):reverse():gsub('(%d%d%d)', '%1.'):reverse():gsub('^%.', '') end
             c.info:setText(string.format('%s%s  |  %s  |  ~%s xp/volta%s', h.vip and '[VIP] ' or '',
@@ -1754,7 +1754,9 @@ function janelaHunts()
                     or 'Sem saida andando do templo (ilha sem barco ate la): leve o personagem para perto da caca.',
                 h.npc, h.cidade ~= '' and (' (' .. h.cidade .. ')') or '', h.ida, h.volta, mil(h.exp), h.mons,
                 (h.porta and '\nTem porta no caminho: o cavebot tenta abrir; se nao abrir para voce, ele avisa e para.' or '')
-                .. (h.vip and '\nPorta so para VIP no caminho.' or '')))
+                .. (h.vip and '\nPorta so para VIP no caminho.' or '')
+                .. ((h.loot and h.loot ~= '') and ('\nLoot que vale: ' .. h.loot) or '')
+                .. ((h.caminho and h.caminho ~= '') and ('\nNo caminho tambem nascem: ' .. h.caminho) or '')))
             c.ver.onClick = function() irPara(h, false) end
             if h.acoes then
                 c.cacar:setVisible(true)

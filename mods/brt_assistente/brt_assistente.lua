@@ -152,7 +152,9 @@ local function tickCura(player, pausado)
             if r.ativo and v <= r.lim then
                 -- HP tem prioridade sobre MP; dentro do mesmo tipo, o menor limite
                 local peso = (r.cond == 'mp' and 1000 or 0) + r.lim
-                if (not melhor or peso < melhor.peso) and g_game.findPlayerItem(r.id, -1) then melhor = {r = r, peso = peso} end
+                -- mochila fechada: o cliente nao ve a potion, mas o servidor acha (usar pelo id, como hotkey)
+                local tem = g_game.findPlayerItem(r.id, -1) or next(g_game.getContainers()) == nil
+                if (not melhor or peso < melhor.peso) and tem then melhor = {r = r, peso = peso} end
             end
         end
         if melhor and MOTOR.reservar('item') then g_game.useInventoryItemWith(melhor.r.id, player) end
@@ -307,7 +309,7 @@ local function criarCura(cont)
 end
 
 -- regras recomendadas por vocacao/level (so magias que existem no servidor)
-function montarPerfil()
+function montarPerfil(silencioso)
     local player = g_game.getLocalPlayer()
     local lvl = player and player:getLevel() or 8
     local voc = cfg.voc or 'k'
@@ -341,7 +343,7 @@ function montarPerfil()
     s.paralyze.ativo, s.paralyze.w = true, (voc == 's' or voc == 'd') and (temGranHur and 'utani gran hur' or 'utani hur') or 'utani hur'
     s.pox.ativo = true
     salvarCfg()
-    msg('Assistente: regras montadas para a sua vocacao e level. Confira as porcentagens.')
+    if not silencioso then msg('Assistente: regras montadas para a sua vocacao e level. Confira as porcentagens.') end
 end
 
 ---------------------------------------------------------------- aba Suporte
@@ -488,6 +490,7 @@ local DICAS = {
 }
 
 local montarAbasBot
+local pausaCaca      -- {cave, alvos}: estado antes do icone "Pausa caca"
 
 function mostrarAba(id)
     if not janela then return end
@@ -816,6 +819,7 @@ local function aoSair()
     if ROTAS then ROTAS.destruir() end
     if janela then janela:destroy() janela = nil end
     paineis, abas, abasBot, abaMostrada = {}, {}, {}, nil
+    pausaCaca = nil
     if botao then botao:setOn(false) end
 end
 
@@ -871,37 +875,78 @@ function cacar(h, nome)
         avisos[#avisos + 1] = 'Esta caca fica numa ilha sem barco a partir dos templos: leve o personagem para perto dela (Ver no mapa) e ligue de novo.'
     end
     local temSupply = #((cfg.cave and cfg.cave.supplies) or {}) > 0
-    local texto = string.format('Cacar em %s?\n\nMonstros: %s\nRefil: %s%s (%d sqm)\nLevel sugerido: ~%d\n\n'
-        .. 'Vai ligar: cura, alvos (estes monstros + loot) e cavebot.%s%s',
-        h.cidade ~= '' and h.cidade or 'area', h.mons, h.npc, h.cidade ~= '' and (' em ' .. h.cidade) or '', h.ida, h.lvl,
-        (temSupply and '\nSupplies: os seus (aba Cavebot).' or '\nSupplies: sugeridos para a sua vocacao e level.') .. (saida and ('\n' .. saida) or ''),
+    if h.caminho and h.caminho ~= '' then
+        avisos[#avisos + 1] = 'No caminho do refil/templo tambem nascem: ' .. h.caminho .. ' (o Alvos ataca o que aparecer).'
+    end
+    local previa = PERFIL and PERFIL.previa(h) or ''
+    local texto = string.format('Cacar em %s?\n\nMonstros: %s\nLoot que vale: %s\nRefil: %s%s (%d sqm)\nLevel sugerido: ~%d (cobre o caminho ate o NPC)%s\n\n%s\n\n'
+        .. '"Cacar com perfil" troca cura, ataque e supplies pelos do perfil.\n"Minhas configs" mantem o que voce ja configurou (sem supplies, usa os sugeridos).%s',
+        h.cidade ~= '' and h.cidade or 'area', h.mons, (h.loot and h.loot ~= '') and h.loot or '-', h.npc,
+        h.cidade ~= '' and (' em ' .. h.cidade) or '', h.ida, h.lvl, saida and ('\n' .. saida) or '', previa,
         #avisos > 0 and ('\n\n' .. table.concat(avisos, '\n')) or '')
     local caixa
-    local function comecar()
+    local function comecar(comPerfil)
         if caixa then caixa:destroy() caixa = nil end
+        if not g_game.isOnline() or not cfg then return end
         -- alvos: os monstros da area, loot ligado
         local lista = {}
         for n in (h.nomes or ''):gmatch('[^|]+') do lista[#lista + 1] = {nome = n, prio = 1} end
         cfg.alvos.lista, cfg.alvos.todos, cfg.alvos.ligado = lista, true, true
         cfg.alvos.loot.ligado = true
-        if cfg.alvos.modo == 'parado' then cfg.alvos.modo = 'perseguir' end
-        -- supplies: mantem os do jogador; sem nenhum, usa os sugeridos
-        if not temSupply then cfg.cave.supplies = suppliesSugeridos() end
-        -- cura
-        if #cfg.magias == 0 and #cfg.potions == 0 then montarPerfil() end
+        local resumo
+        if comPerfil and PERFIL then
+            resumo = PERFIL.aplicar(h)
+        else
+            if cfg.alvos.modo == 'parado' then cfg.alvos.modo = 'perseguir' end
+            -- supplies: mantem os do jogador; sem nenhum, usa os sugeridos
+            if not temSupply then cfg.cave.supplies = suppliesSugeridos() end
+            if #cfg.magias == 0 and #cfg.potions == 0 then montarPerfil(true) end
+        end
         cfg.ligado = true
         cfg.cave.projeto = nome
         salvarCfg()
         if MOTOR.pausado then MOTOR.pausar(false) end
+        -- caca nova: tira a "Pausa caca" (senao o icone voltaria o estado antigo)
+        if pausaCaca then
+            pausaCaca = nil
+            local I = modules.brt_icones
+            if I and I.forcarModo then pcall(I.forcarModo, 'pausacaca', false) end
+        end
         CAVE.ligar(true)
         ALVOS.atualizar()
         CAVE.atualizar()
+        if paineis.cura and montarListasCura then pcall(montarListasCura) end
         HUD.mostrar()
-        msg('Cacando: ' .. h.mons .. ' (refil ' .. h.npc .. '). Pause = pausar tudo.')
+        msg('Cacando: ' .. h.mons .. ' (refil ' .. h.npc .. ')' .. (comPerfil and ' com o perfil da vocacao' or '') .. '. Pause = pausar tudo.')
     end
     local function cancelar() if caixa then caixa:destroy() caixa = nil end end
-    caixa = displayGeneralBox('Cacar', texto, {{text = 'Cacar', callback = comecar}, {text = 'Cancelar', callback = cancelar}}, comecar, cancelar)
+    caixa = displayGeneralBox('Cacar', texto, {
+        {text = 'Cacar com perfil', callback = function() comecar(true) end},
+        {text = 'Minhas configs', callback = function() comecar(false) end},
+        {text = 'Cancelar', callback = cancelar}}, function() comecar(true) end, cancelar)
 end
+
+-- icone "Pausa caca": desliga cavebot e alvos (a cura continua); de novo = volta como estava
+function pausarCaca(v)
+    if not cfg then return end
+    if v then
+        if pausaCaca then return end
+        pausaCaca = {cave = CAVE.ligado() and true or false, alvos = ALVOS.ligado() and true or false}
+        if pausaCaca.alvos then ALVOS.alternar() end
+        if pausaCaca.cave then CAVE.ligar(false) end
+        msg('Cavebot e Alvos pausados (a cura continua). Use o icone de novo para voltar.')
+    else
+        local p = pausaCaca
+        pausaCaca = nil
+        if p then
+            if p.alvos and not ALVOS.ligado() then ALVOS.alternar() end
+            if p.cave and not CAVE.ligado() then CAVE.ligar(true) end
+            msg('Cavebot e Alvos de volta.')
+        end
+    end
+    HUD.atualizar()
+end
+function cacaPausada() return pausaCaca ~= nil end
 
 function pausaGeral()
     if not g_game.isOnline() then return end

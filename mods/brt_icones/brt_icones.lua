@@ -156,6 +156,15 @@ local alternarModo
 local CFG_MODO_PADRAO = {
     antipush = {estilo = 'pegar', auto = 'off', itens = {3031, 3035}, qtd = 1, parado = 300, trocarGold = true, bp = 0},
     flores = {auto = 'off', dirs = {N = true, E = true, S = true, W = true}, itens = {2981, 2983, 2984, 2985}, parado = 300, bp = 0},
+    swapenergy = {hp = 50, volta = 80},
+    swapmight = {hp = 40, volta = 70},
+    swapssa = {hp = 40, volta = 70},
+}
+-- swaps: item e slot padrao (o item pode ser trocado na aba Icones)
+local SWAPS = {
+    swapenergy = {item = 3051, slot = 'anel', tirar = true},   -- energy ring gasta mana: sem anel anterior, tira
+    swapmight = {item = 3048, slot = 'anel'},
+    swapssa = {item = 3081, slot = 'amuleto'},
 }
 local DIRS = {N = {0, -1}, E = {1, 0}, S = {0, 1}, W = {-1, 0}, NE = {1, -1}, SE = {1, 1}, SW = {-1, 1}, NW = {-1, -1}}
 local ORDEM_DIRS = {'N', 'E', 'S', 'W', 'NE', 'SE', 'SW', 'NW'}
@@ -467,6 +476,44 @@ function configurarModo(modo)
     w:focus()
 end
 
+-- swap: HP abaixo de hp% equipa o item; HP acima de volta% recoloca o anterior (ou tira, energy ring)
+local function itemDoSwap(modo)
+    for _, b in pairs(barras) do
+        for _, bt in ipairs(b.botoes) do if bt.def.modo == modo and tonumber(bt.def.item) then return tonumber(bt.def.item) end end
+    end
+    return SWAPS[modo].item
+end
+local function tickSwap(modo, player, agora)
+    local sw = SWAPS[modo]
+    local c = cfgModo(modo)
+    local abaixo = math.max(5, math.min(95, tonumber(c.hp) or 40))
+    local volta = math.max(abaixo + 5, math.min(99, tonumber(c.volta) or 70))
+    local item = itemDoSwap(modo)
+    local slot = SLOTS[sw.slot] or InventorySlotFinger
+    local st = trocaEstado[modo] or {trocado = false}
+    trocaEstado[modo] = st
+    if st.t and agora - st.t < 1200 then return end
+    local hp = hpPct(player)
+    local atual = player:getInventoryItem(slot)
+    local temNoSlot = atual and (atual:getId() == item or idNaBag(atual:getId()) == item)
+    if not st.trocado and hp <= abaixo then
+        if temNoSlot then st.trocado, st.original, st.t = true, nil, agora return end
+        local it = g_game.findPlayerItem(item, -1)
+        if it then
+            st.original = atual and idNaBag(atual:getId()) or nil
+            g_game.move(it, {x = 65535, y = slot, z = 0}, 1)
+            st.trocado, st.t = true, agora
+        end
+    elseif st.trocado and hp >= volta then
+        st.trocado, st.t = false, agora
+        if st.original then
+            local it = g_game.findPlayerItem(st.original, -1)
+            if it then g_game.move(it, {x = 65535, y = slot, z = 0}, 1) return end
+        end
+        if sw.tirar and temNoSlot then g_game.move(atual, {x = 65535, y = InventorySlotBack, z = 0}, 1) end
+    end
+end
+
 local function tickModos(_, pausado)
     if pausado or not g_game.isOnline() then return end
     local player = g_game.getLocalPlayer()
@@ -480,6 +527,7 @@ local function tickModos(_, pausado)
     if player:isWalking() or not pa or pa.x ~= pp.x or pa.y ~= pp.y or pa.z ~= pp.z then
         ultimoModo.mov, ultimoModo.posMov = agora, {x = pp.x, y = pp.y, z = pp.z}
     end
+    for modo in pairs(SWAPS) do if modosAtivos[modo] then tickSwap(modo, player, agora) end end
     if modosAtivos.antipush then tickAntiPush(player, agora) end
     if modosAtivos.flores then tickFlores(player, agora) end
     if modosAtivos.ringswap then tickTroca('ringswap', player) end
@@ -536,6 +584,8 @@ local NOMES_MODO = {
     seguirlider = 'Seguir lider', voltarpos = 'Voltar para a posicao',
     seguraralvo = 'Segurar alvo', trocardinheiro = 'Trocar dinheiro',
     antipush = 'AntiPush', flores = 'Flores',
+    swapenergy = 'Swap energy ring', swapmight = 'Swap might ring', swapssa = 'Swap stone skin amulet',
+    pausacaca = 'Cavebot e Alvos pausados',
 }
 
 alternarModo = function(modo)
@@ -564,6 +614,17 @@ alternarModo = function(modo)
         end
         ultimoModo.apSoltou = false
     end
+    -- dois swaps de anel ao mesmo tempo brigam pelo dedo: liga um, desliga o outro
+    local outroAnel = ({swapenergy = 'swapmight', swapmight = 'swapenergy'})[modo]
+    if v and outroAnel and modosAtivos[outroAnel] then
+        modosAtivos[outroAnel] = nil
+        trocaEstado[outroAnel] = nil
+        msg((NOMES_MODO[outroAnel] or outroAnel) .. ': desligado (so um swap de anel por vez)')
+    end
+    if modo == 'pausacaca' then
+        local A = modules.brt_assistente
+        if A and A.pausarCaca then A.pausarCaca(v) else modosAtivos[modo] = nil v = false end
+    end
     if modo == 'seguraralvo' then
         local a = g_game.getAttackingCreature()
         ultimoModo.alvoId = v and a and a:getId() or nil
@@ -572,6 +633,43 @@ alternarModo = function(modo)
     for _, b in pairs(barras) do
         for _, bt in ipairs(b.botoes) do if bt.def.tipo == 'modo' then pintarModo(bt) end end
     end
+end
+
+-- outro modulo marca/desmarca um modo sem os efeitos do clique (ex.: Cacar de novo tira a "Pausa caca")
+function forcarModo(modo, v)
+    modosAtivos[modo] = v and true or nil
+    for _, b in pairs(barras) do
+        for _, bt in ipairs(b.botoes) do if bt.def.tipo == 'modo' then pintarModo(bt) end end
+    end
+end
+function modoLigado(modo) return modosAtivos[modo] == true end
+
+-- clique direito nos swaps: ligar/desligar e as porcentagens (salvas por personagem)
+function menuSwap(modo, pos)
+    local c = cfgModo(modo)
+    local menu = g_ui.createWidget('PopupMenu')
+    menu:setGameMenu(true)
+    menu:addOption(modosAtivos[modo] and 'Desligar' or 'Ligar', function() alternarModo(modo) end)
+    menu:addSeparator()
+    for _, v in ipairs({20, 30, 40, 50, 60, 70, 80}) do
+        menu:addOption(string.format('Equipar com vida abaixo de %d%%%s', v, v == tonumber(c.hp) and '  (atual)' or ''), function()
+            local x = cfgModo(modo) x.hp = v
+            if (tonumber(x.volta) or 0) <= v then x.volta = math.min(99, v + 20) end
+            salvarCfgModo(modo, x)
+            msg(string.format('%s: equipa abaixo de %d%%, tira acima de %d%%', NOMES_MODO[modo], v, x.volta))
+        end)
+    end
+    menu:addSeparator()
+    for _, v in ipairs({50, 60, 70, 80, 90, 95}) do
+        menu:addOption(string.format('Tirar com vida acima de %d%%%s', v, v == tonumber(c.volta) and '  (atual)' or ''), function()
+            local x = cfgModo(modo)
+            if v <= (tonumber(x.hp) or 0) then msg('Tem que ser maior que o "equipar abaixo de" (' .. x.hp .. '%).', true) return end
+            x.volta = v
+            salvarCfgModo(modo, x)
+            msg(string.format('%s: equipa abaixo de %d%%, tira acima de %d%%', NOMES_MODO[modo], x.hp, v))
+        end)
+    end
+    menu:display(pos)
 end
 
 ---------------------------------------------------------------- acoes de cliente
@@ -1335,6 +1433,7 @@ local function criarBarra(id, titulo, lista, xPadrao, yPadrao, teclaMostrar)
             executar(def, true)
         end
         cel.onMouseRelease = function(self, mousePos, button)
+            if button == MouseRightButton and def.tipo == 'modo' and SWAPS[def.modo] then menuSwap(def.modo, mousePos) return true end
             if button == MouseRightButton and def.tipo == 'modo' and CFG_MODO_PADRAO[def.modo] then configurarModo(def.modo) return true end
             if button ~= MouseRightButton or type(def.auto) ~= 'table' then return false end
             menuIcone(id, self, mousePos)

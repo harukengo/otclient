@@ -5,6 +5,6 @@ Module
   autoload: true
   autoload-priority: 9001
   sandboxed: true
-  scripts: [ magias, dados_lojas, ui, motor, bot_abas, alvos, cave, hunt, hud, icones_aba, brt_assistente ]
+  scripts: [ magias, dados_lojas, ui, motor, bot_abas, alvos, cave, hunt, hud, icones_aba, perfil, brt_assistente ]
   @onLoad: init()
   @onUnload: terminate()

@@ -64,8 +64,10 @@
 --    usarsobmouse             -> usa o que esta sob o mouse (bueiro, escada, alavanca, porta)
 --
 --  Modos ('modo'):  (sempre comecam DESLIGADOS ao logar)
---    ringswap     -> HP abaixo de X%: poe o anel de emergencia; HP volta: recoloca o anterior
---    amuletswap   -> o mesmo para amuleto (ex.: SSA)          (valores em ICONES_CONFIG)
+--    swapenergy, swapmight, swapssa -> HP abaixo de X% equipa o item; HP acima de Y% recoloca o
+--                    anterior (energy ring sem anel anterior: tira). Clique direito no icone = X e Y.
+--    ringswap, amuletswap -> versao antiga (valores fixos em ICONES_CONFIG)
+--    pausacaca    -> pausa o cavebot e os alvos (a cura continua); de novo = volta como estava
 --    fullchase    -> mantem o modo perseguir sempre ligado
 --    seguirlider  -> segue o lider quando voce nao esta atacando
 --    voltarpos    -> grava a posicao ao ligar e volta para ela quando nao esta atacando
@@ -113,6 +115,8 @@ ICONES_CACA = {
     {nome = 'Perseguir / ficar parado',     rotulo = 'Chase',    tecla = 'Alt+F', tipo = 'acao',  acao = 'chase',    texto = 'CHASE'},
     {nome = 'Perseguir SEMPRE (liga/desliga)', rotulo = 'FullChase', tecla = '', tipo = 'modo', modo = 'fullchase', texto = 'FULL'},
     {nome = 'Voltar para a posicao gravada (liga/desliga)', rotulo = 'Voltar pos', tecla = 'Alt+D', tipo = 'modo', modo = 'voltarpos', texto = 'POS'},
+    {nome = 'Pausar cavebot e alvos (a cura continua) liga/desliga', rotulo = 'Pausa caca', tecla = '', tipo = 'modo', modo = 'pausacaca', texto = 'PAUSA'},
+    {nome = 'Swap energy ring: equipa com vida baixa, tira quando volta (clique direito = %)', rotulo = 'Swap E-Ring', tecla = '', tipo = 'modo', modo = 'swapenergy', item = 3051},
     {nome = 'Abrir backpack principal',     rotulo = 'BP',       tecla = 'Alt+O', tipo = 'acao',  acao = 'abrirbp',   item = 2854},
     {nome = 'Abrir proxima backpack',       rotulo = 'Próxima',  tecla = 'Alt+P', tipo = 'acao',  acao = 'proximabp', item = 2869},
     {nome = 'Equipar life ring',            rotulo = 'Life ring',tecla = 'Alt+Z', tipo = 'equipar', item = 3052, auto = {quando = 'equipado'}},
@@ -158,13 +162,15 @@ ICONES_WAR = {
     {nome = 'Ultimate health potion em si', rotulo = 'UHP',      tecla = 'Ctrl+Shift+A', tipo = 'emsi', item = 7643, auto = {quando = 'hp', abaixo = 50}},
     {nome = 'Protector (utamo tempo)',      rotulo = 'Protector',tecla = 'Ctrl+Shift+E', tipo = 'magia', palavras = 'utamo tempo', texto = 'PROT', auto = {quando = 'atacando', intervalo = 13}},
     {nome = 'Tirar paralyze (utani hur)',   rotulo = 'Anti-para',tecla = 'Ctrl+Shift+D', tipo = 'magia', palavras = 'utani hur',   texto = 'PARA', auto = {quando = 'paralisado'}},
-    {nome = 'Troca de anel automatica: might ring com HP baixo (liga/desliga)', rotulo = 'RingSwap', tecla = 'Ctrl+Shift+Z', tipo = 'modo', modo = 'ringswap', item = 3048},
-    {nome = 'Troca de amuleto automatica: SSA com HP baixo (liga/desliga)',     rotulo = 'AmuletSwap', tecla = 'Ctrl+Shift+G', tipo = 'modo', modo = 'amuletswap', item = 3081},
+    {nome = 'Swap might ring: equipa com vida baixa, tira quando volta (clique direito = %)', rotulo = 'Swap Might', tecla = 'Ctrl+Shift+Z', tipo = 'modo', modo = 'swapmight', item = 3048},
+    {nome = 'Swap stone skin amulet: equipa com vida baixa, tira quando volta (clique direito = %)', rotulo = 'Swap SSA', tecla = 'Ctrl+Shift+G', tipo = 'modo', modo = 'swapssa', item = 3081},
+    {nome = 'Swap energy ring: equipa com vida baixa, tira quando volta (clique direito = %)', rotulo = 'Swap E-Ring', tecla = 'Ctrl+Shift+V', tipo = 'modo', modo = 'swapenergy', item = 3051},
     {nome = 'Exiva no player atacado',      rotulo = 'Exiva',    tecla = 'Ctrl+Shift+X', tipo = 'acao', acao = 'exiva', texto = 'EXIVA'},
     {nome = 'Definir lider (player sob o mouse)', rotulo = 'Líder', tecla = 'Ctrl+Shift+K', tipo = 'acao', acao = 'definirlider', texto = 'LÍDER'},
     {nome = 'Seguir o lider (liga/desliga)', rotulo = 'Seg. Líder', tecla = 'Ctrl+Shift+L', tipo = 'modo', modo = 'seguirlider', texto = 'SEG.'},
     {nome = 'Subir (exani hur up)',         rotulo = 'Subir',    tecla = '', tipo = 'magia', palavras = 'exani hur "up',   texto = 'UP'},
     {nome = 'Descer (exani hur down)',      rotulo = 'Descer',   tecla = '', tipo = 'magia', palavras = 'exani hur "down', texto = 'DOWN'},
+    {nome = 'Pausar cavebot e alvos (a cura continua) liga/desliga', rotulo = 'Pausa caca', tecla = 'Ctrl+Shift+P', tipo = 'modo', modo = 'pausacaca', texto = 'PAUSA'},
     {nome = 'Fire bomb no alvo',            rotulo = 'Bomb',     tecla = 'Ctrl+Shift+B', tipo = 'noalvo', item = 3192},
     {nome = 'Magic wall na frente do alvo', rotulo = 'On Face',  tecla = 'Ctrl+Shift+W', tipo = 'acao', acao = 'mwfrente', item = 3180},
     {nome = 'Trap: magic wall em volta do alvo', rotulo = 'Trap', tecla = 'Ctrl+Shift+Y', tipo = 'acao', acao = 'trap', item = 3180},

@@ -6,7 +6,7 @@
 MOTOR = {pausado = false}
 
 -- tempo minimo entre usos de cada grupo (8.60: potions/curas ~1 s, magias de ataque/runas ~2 s)
-local EXHAUST = {cura = 1000, item = 1000, magia = 2000, runa = 2000, equip = 1500, comida = 1000, suporte = 1200}
+local EXHAUST = {cura = 1000, item = 900, magia = 2000, runa = 2000, equip = 1500, comida = 1000, suporte = 1200}
 local usoGrupo = {}
 local modulos = {}      -- {nome, prioridade, tick}
 local evento
