@@ -920,7 +920,15 @@ function init()
         botao = modules.game_mainpanel.addToggleButton('brtAssistenteBotao', tr('BRTibia Assistente - bot (Alt+B)'),
             '/images/options/button_spells', alternarJanela, false, 99998)
     end
-    if g_game.isOnline() then aoEntrar() end
+    if g_game.isOnline() then
+        aoEntrar()
+        -- recarregado com o jogo aberto (Ctrl+Shift+R): o motor e novo, entao os icones automaticos
+        -- (que carregam antes do Assistente) precisam se registrar de novo
+        addEvent(function()
+            local ic = modules.brt_icones
+            if ic and ic.recriar then pcall(ic.recriar) end
+        end)
+    end
 end
 
 function terminate()

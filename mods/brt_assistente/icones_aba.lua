@@ -104,6 +104,12 @@ local function linhaIcone(ent)
     b:setTooltip('Clique e aperte a nova hotkey.\nEsc cancela. Backspace tira a hotkey.' ..
         (ent.padraoTecla ~= '' and ('\nPadrao: ' .. ent.padraoTecla) or ''))
     b.onClick = function() capturarTecla(b, ent) end
+    if ent.def.tipo == 'modo' and (ent.def.modo == 'antipush' or ent.def.modo == 'flores') then
+        local bc = UIX.botao(l, 'Config', function()
+            if IC() and IC().configurarModo then IC().configurarModo(ent.def.modo) end
+        end, 60)
+        bc:setTooltip('Estilo, quando agir, itens, direcoes, tempo parado e BP')
+    end
     if ent.padraoItem then
         UIX.texto(l, 'item:', '#9a9a9a')
         local e = UIX.edit(l, tostring(ent.item or ''), 54, nil)

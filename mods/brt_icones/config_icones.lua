@@ -71,6 +71,10 @@
 --    voltarpos    -> grava a posicao ao ligar e volta para ela quando nao esta atacando
 --    seguraralvo  -> se o alvo sai da tela, ataca de novo assim que ele aparece (Esc/Parar solta)
 --    trocardinheiro -> troca as pilhas de 100 gold/platinum pela moeda maior
+--    antipush     -> solta itens (gold, platinum...) no seu sqm para nao ser empurrado
+--    flores       -> solta flores nos sqm em volta (direcoes escolhidas) para bloquear a passagem
+--                    AntiPush e Flores: clique direito no icone = janela de configuracao
+--                    (estilo, quando agir, itens, direcoes, tempo parado, BP)
 --
 --  Ligar/desligar cada icone, trocar a hotkey e o item: Assistente (Alt+B) > aba Icones.
 --  Essas escolhas ficam salvas por personagem e valem por cima deste arquivo.
@@ -169,4 +173,6 @@ ICONES_WAR = {
     {nome = 'Equipar ring of healing',      rotulo = 'R.Heal',   tecla = 'Ctrl+Shift+N', tipo = 'equipar', item = 3098},
     {nome = 'Equipar dwarven ring',         rotulo = 'Dwarven',  tecla = '', tipo = 'equipar', item = 3097},
     {nome = 'Equipar platinum amulet',      rotulo = 'Platinum', tecla = '', tipo = 'equipar', item = 3055, slot = 'amuleto'},
+    {nome = 'AntiPush: solta itens no seu sqm (liga/desliga; clique direito = configurar)', rotulo = 'AntiPush', tecla = '', tipo = 'modo', modo = 'antipush', item = 3031},
+    {nome = 'Flores: bloqueia os sqm em volta (liga/desliga; clique direito = configurar)', rotulo = 'Flores',  tecla = '', tipo = 'modo', modo = 'flores', item = 2981},
 }

@@ -149,6 +149,324 @@ local function tickTroca(modo, player)
     end
 end
 
+
+local alternarModo
+---------------------------------------------------------------- AntiPush e Flores (configuraveis)
+-- config por personagem; a janela de cada um abre pelo clique direito no icone ou pela aba Icones
+local CFG_MODO_PADRAO = {
+    antipush = {estilo = 'pegar', auto = 'off', itens = {3031, 3035}, qtd = 1, parado = 300, trocarGold = true, bp = 0},
+    flores = {auto = 'off', dirs = {N = true, E = true, S = true, W = true}, itens = {2981, 2983, 2984, 2985}, parado = 300, bp = 0},
+}
+local DIRS = {N = {0, -1}, E = {1, 0}, S = {0, 1}, W = {-1, 0}, NE = {1, -1}, SE = {1, 1}, SW = {-1, 1}, NW = {-1, -1}}
+local ORDEM_DIRS = {'N', 'E', 'S', 'W', 'NE', 'SE', 'SW', 'NW'}
+
+local function copia(t)
+    if type(t) ~= 'table' then return t end
+    local r = {}
+    for k, v in pairs(t) do r[k] = copia(v) end
+    return r
+end
+local function chaveCfgModo() return 'brtIconesModo_' .. ((g_game.getCharacterName() or 'padrao'):gsub('[^%w]', '_')) end
+local function lerCfgModos()
+    local ok, t = pcall(function() return json.decode(g_settings.getString(chaveCfgModo(), '')) end)
+    return (ok and type(t) == 'table') and t or {}
+end
+function cfgModo(modo)
+    local salvo = lerCfgModos()[modo]
+    local c = copia(CFG_MODO_PADRAO[modo] or {})
+    if type(salvo) == 'table' then for k, v in pairs(salvo) do c[k] = copia(v) end end
+    -- valores sempre dentro do limite (config editada ou antiga)
+    c.qtd = math.max(1, math.min(10, math.floor(tonumber(c.qtd) or 1)))
+    c.parado = math.max(100, math.min(3000, math.floor(tonumber(c.parado) or 300)))
+    c.bp = math.floor(tonumber(c.bp) or 0)
+    local itens = {}
+    for _, id in ipairs(type(c.itens) == 'table' and c.itens or {}) do
+        id = tonumber(id)
+        if id and id >= 100 and id <= 65000 and #itens < 12 then itens[#itens + 1] = math.floor(id) end
+    end
+    c.itens = itens
+    if type(c.dirs) ~= 'table' then c.dirs = {} end
+    return c
+end
+local function salvarCfgModo(modo, c)
+    local t = lerCfgModos()
+    t[modo] = c
+    local ok, txt = pcall(json.encode, t)
+    if ok then g_settings.set(chaveCfgModo(), txt) end
+end
+
+local function conjunto(lista) local r = {} for _, id in ipairs(lista) do r[id] = true end return r end
+
+-- players perto (ate raio sqm, mesmo andar); soInimigo ignora party, guild verde, amigo e lider
+local function playersPerto(player, raio, soInimigo)
+    local pp = player:getPosition()
+    for _, c in ipairs(g_map.getSpectators(pp, false)) do
+        if c:isPlayer() and not c:isLocalPlayer() then
+            local q = c:getPosition()
+            if q and q.z == pp.z and math.max(math.abs(q.x - pp.x), math.abs(q.y - pp.y)) <= raio then
+                if not soInimigo then return true end
+                local nome = c:getName():lower()
+                local aliado = c:getShield() ~= ShieldNone or c:getEmblem() == EmblemGreen
+                    or (amigo ~= '' and nome == amigo:lower()) or (lider ~= '' and nome == lider:lower())
+                if not aliado then return true end
+            end
+        end
+    end
+    return false
+end
+
+local function condicaoOk(c, player)
+    if c.auto == 'inimigo' then return playersPerto(player, 7, true) end
+    if c.auto == 'qualquer' then return playersPerto(player, 7, false) end
+    return true
+end
+
+-- item da lista nas bags abertas (a BP escolhida primeiro)
+local function acharDaLista(set, bp)
+    local outras
+    for _, cont in pairs(g_game.getContainers()) do
+        local ci = cont:getContainerItem()
+        local preferida = bp > 0 and ci and ci:getId() == bp
+        for _, it in pairs(cont:getItems()) do
+            if set[it:getId()] then
+                if preferida or bp <= 0 then return it end
+                outras = outras or it
+            end
+        end
+    end
+    return outras
+end
+
+local function semItens(tag, agora, texto)
+    if not ultimoModo[tag] or agora - ultimoModo[tag] > 15000 then
+        ultimoModo[tag] = agora
+        msg(texto, true)
+    end
+end
+
+local function tickAntiPush(player, agora)
+    local c = cfgModo('antipush')
+    if not condicaoOk(c, player) or agora - (ultimoModo.mov or 0) < c.parado then return end
+    if agora - (ultimoModo.ap or 0) < 350 then return end
+    ultimoModo.ap = agora
+    local pp = player:getPosition()
+    local tile = g_map.getTile(pp)
+    if not tile then return end
+    local set = conjunto(c.itens)
+    if not next(set) then return end
+    local noChao, topo = 0, nil
+    for _, it in ipairs(tile:getItems() or {}) do
+        if set[it:getId()] then noChao = noChao + math.max(1, it:getCount()) topo = topo or it end
+    end
+    -- soltar e pegar: o que foi solto volta para a mochila no tique seguinte
+    if c.estilo == 'pegar' and topo and ultimoModo.apSoltou then
+        g_game.move(topo, {x = 65535, y = InventorySlotBack, z = 0}, math.max(1, topo:getCount()))
+        ultimoModo.apSoltou = false
+        return
+    end
+    -- soltar e segurar: mantem a quantidade no chao
+    if c.estilo == 'segurar' and noChao >= c.qtd then return end
+    local it = acharDaLista(set, c.bp)
+    if not it then
+        if c.trocarGold and set[3031] then
+            local pl = acharDaLista({[3035] = true}, c.bp)
+            if pl then g_game.use(pl) return end
+        end
+        semItens('apAviso', agora, 'AntiPush: nenhum item da lista nas bags abertas.')
+        return
+    end
+    g_game.move(it, pp, math.min(c.qtd, math.max(1, it:getCount())))
+    ultimoModo.apSoltou = true
+end
+
+local function tickFlores(player, agora)
+    local c = cfgModo('flores')
+    if not condicaoOk(c, player) or agora - (ultimoModo.mov or 0) < c.parado then return end
+    if agora - (ultimoModo.fl or 0) < 300 then return end
+    local set = conjunto(c.itens)
+    if not next(set) then return end
+    local pp = player:getPosition()
+    for _, d in ipairs(ORDEM_DIRS) do
+        if c.dirs[d] then
+            local o = DIRS[d]
+            local q = {x = pp.x + o[1], y = pp.y + o[2], z = pp.z}
+            local tile = g_map.getTile(q)
+            if tile and tile:isWalkable() and not tile:getTopCreature() then
+                local tem = false
+                for _, it in ipairs(tile:getItems() or {}) do if set[it:getId()] then tem = true break end end
+                if not tem then
+                    local it = acharDaLista(set, c.bp)
+                    if not it then semItens('flAviso', agora, 'Flores: nenhuma flor da lista nas bags abertas.') return end
+                    ultimoModo.fl = agora
+                    g_game.move(it, q, 1)
+                    return   -- uma por vez (o servidor limita os movimentos)
+                end
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------- janela de configuracao (AntiPush / Flores)
+local janelaCfgModo
+local function wRotulo(pai, txt, cor, larg)
+    local l = g_ui.createWidget('Label', pai)
+    l:setFont('verdana-11px-rounded')
+    l:setText(txt)
+    l:setColor(cor or '#c8c8c8')
+    if larg then l:setWidth(larg) l:setTextAutoResize(false) else l:setTextAutoResize(true) end
+    return l
+end
+local function wLinha(pai, alt)
+    local p = g_ui.createWidget('Panel', pai)
+    p:setHeight(alt or 22)
+    local lay = UIHorizontalLayout.create(p)
+    lay:setSpacing(6)
+    p:setLayout(lay)
+    return p
+end
+local function wBotao(pai, txt, larg, fn)
+    local b = g_ui.createWidget('Button', pai)
+    b:setText(txt)
+    b:setFont('verdana-11px-rounded')
+    b:setWidth(larg or (b:getTextSize().width + 18))
+    b:setHeight(20)
+    b.onClick = function() if fn then fn(b) end end
+    return b
+end
+local function wEdit(pai, txt, larg, fn)
+    local e = g_ui.createWidget('TextEdit', pai)
+    e:setWidth(larg or 60)
+    e:setText(txt or '')
+    e.onTextChange = function(_, t) if fn then fn(t) end end
+    return e
+end
+-- grupo de opcoes (uma escolhida): a escolhida fica verde
+local function wGrupo(pai, opcoes, atual, fn, larg)
+    local l = wLinha(pai, 22)
+    local bs = {}
+    local function pintar(v)
+        for _, b in ipairs(bs) do
+            local on = b.valor == v
+            b:setColor(on and '#70ff98' or '#a8a8a8')
+            b:setText((on and '> ' or '') .. b.texto)
+        end
+    end
+    for _, o in ipairs(opcoes) do
+        local b = wBotao(l, o[1], larg or 130, function(b) pintar(b.valor) fn(b.valor) end)
+        b.valor, b.texto = o[2], o[1]
+        bs[#bs + 1] = b
+    end
+    pintar(atual)
+    return l
+end
+local function wItens(pai, lista)
+    local l = wLinha(pai, 34)
+    for _, id in ipairs(lista) do
+        local it = g_ui.createWidget('UIItem', l)
+        it:setSize({width = 32, height = 32})
+        it:setVirtual(true)
+        it:setItemId(id)
+        it:setTooltip('id ' .. id)
+    end
+    if #lista == 0 then wRotulo(l, '(nenhum item)', '#ff8080') end
+    return l
+end
+
+function configurarModo(modo)
+    if not CFG_MODO_PADRAO[modo] then return end
+    if janelaCfgModo and not janelaCfgModo:isDestroyed() then janelaCfgModo:destroy() end
+    local c = cfgModo(modo)
+    local root = rootWidget
+    local w = g_ui.createWidget('MainWindow', root)
+    janelaCfgModo = w
+    w:setText(modo == 'antipush' and 'AntiPush' or 'Flores')
+    w:setSize({width = 530, height = modo == 'antipush' and 420 or 400})
+    w:setPosition({x = math.floor((root:getWidth() - 530) / 2), y = math.floor((root:getHeight() - 400) / 2)})
+    local col = g_ui.createWidget('Panel', w)
+    col:fill('parent')
+    local lay = UIVerticalLayout.create(col)
+    lay:setSpacing(5)
+    col:setLayout(lay)
+    local function salvar() salvarCfgModo(modo, c) end
+    local function montar() end
+
+    local tecla = ''
+    for _, b in pairs(barras) do for _, bt in ipairs(b.botoes) do if bt.def.modo == modo then tecla = bt.def.tecla or '' end end end
+    wRotulo(col, 'Hotkey: ' .. (tecla ~= '' and tecla or 'nenhuma') .. '   (troque na aba Icones do Assistente)', '#9a9a9a')
+    if modo == 'antipush' then
+        wRotulo(col, 'Estilo do AntiPush:', '#e8c15a')
+        wGrupo(col, {{'Soltar e pegar', 'pegar'}, {'Soltar e segurar', 'segurar'}, {'Apenas soltar', 'soltar'}}, c.estilo,
+            function(v) c.estilo = v salvar() end, 158)
+    end
+    wRotulo(col, 'Quando agir (com o icone ligado):', '#e8c15a')
+    wGrupo(col, {{'Sempre', 'off'}, {'Perto de inimigo', 'inimigo'}, {'Perto de qualquer um', 'qualquer'}}, c.auto,
+        function(v) c.auto = v salvar() end, 158)
+    if modo == 'flores' then
+        wRotulo(col, 'Direcoes (onde soltar as flores em volta de voce):', '#e8c15a')
+        for _, grupo in ipairs({{'N', 'E', 'S', 'W'}, {'NE', 'SE', 'SW', 'NW'}}) do
+            local l = wLinha(col, 22)
+            for _, d in ipairs(grupo) do
+                local b
+                b = wBotao(l, d, 118, function()
+                    c.dirs[d] = not c.dirs[d] or nil
+                    b:setColor(c.dirs[d] and '#70ff98' or '#a8a8a8')
+                    salvar()
+                end)
+                b:setColor(c.dirs[d] and '#70ff98' or '#a8a8a8')
+            end
+        end
+    end
+    wRotulo(col, modo == 'antipush' and 'Itens (ids separados por virgula):' or 'Flores (ids separados por virgula):', '#e8c15a')
+    local previa
+    local lIds = wLinha(col, 22)
+    local textoIds = table.concat(c.itens, ', ')
+    wEdit(lIds, textoIds, 300, function(t)
+        local novos = {}
+        for id in t:gmatch('%d+') do novos[#novos + 1] = tonumber(id) end
+        c.itens = novos
+        salvar()
+        c = cfgModo(modo)
+        if previa and not previa:isDestroyed() then previa:destroy() end
+        previa = wItens(col, c.itens)
+        -- a previa fica logo abaixo do campo
+        col:moveChildToIndex(previa, col:getChildIndex(lIds) + 1)
+    end)
+    previa = wItens(col, c.itens)
+    local l2 = wLinha(col, 22)
+    if modo == 'antipush' then
+        wRotulo(l2, 'Qtd de drop (1-10):')
+        wEdit(l2, tostring(c.qtd), 40, function(t) if tonumber(t) then c.qtd = tonumber(t) salvar() end end)
+    end
+    wRotulo(l2, 'Tempo parado (ms):')
+    wEdit(l2, tostring(c.parado), 50, function(t) if tonumber(t) then c.parado = tonumber(t) salvar() end end)
+    local l3 = wLinha(col, 22)
+    wRotulo(l3, modo == 'antipush' and 'BP do AntiPush (id da backpack, 0 = qualquer):' or 'BP de flores (id da backpack, 0 = qualquer):')
+    wEdit(l3, tostring(c.bp), 60, function(t) if tonumber(t) then c.bp = tonumber(t) salvar() end end)
+    if modo == 'antipush' then
+        local cb = g_ui.createWidget('CheckBox', col)
+        cb:setText('Trocar gold: sem gold coin, usa 1 platinum para virar 100 gold')
+        cb:setChecked(c.trocarGold and true or false)
+        cb.onCheckChange = function(_, v) c.trocarGold = v salvar() end
+    end
+    wRotulo(col, modo == 'antipush' and 'Solta no seu sqm depois de ficar parado o tempo acima.'
+        or 'Uma flor por vez em cada direcao livre, apos ficar parado.', '#8a8a8a')
+    local lb = wLinha(col, 24)
+    wBotao(lb, 'Redefinir', 90, function()
+        local t = lerCfgModos() t[modo] = nil
+        local ok, txt = pcall(json.encode, t)
+        if ok then g_settings.set(chaveCfgModo(), txt) end
+        addEvent(function() configurarModo(modo) end)
+    end)
+    wBotao(lb, (modosAtivos[modo] and 'Desligar' or 'Ligar') .. ' agora', 110, function(b)
+        alternarModo(modo)
+        b:setText((modosAtivos[modo] and 'Desligar' or 'Ligar') .. ' agora')
+    end)
+    wBotao(lb, 'Fechar', 90, function() w:destroy() janelaCfgModo = nil end)
+    w.onEscape = function() w:destroy() janelaCfgModo = nil end
+    w:raise()
+    w:focus()
+end
+
 local function tickModos(_, pausado)
     if pausado or not g_game.isOnline() then return end
     local player = g_game.getLocalPlayer()
@@ -156,6 +474,14 @@ local function tickModos(_, pausado)
     local alvo = g_game.getAttackingCreature()
     if alvo and alvo:isPlayer() then ultimoAlvoPlayer = alvo:getName() end
     local agora = g_clock.millis()
+    -- parado: o tempo conta desde o ultimo passo (AntiPush e Flores so agem parado)
+    local pp = player:getPosition()
+    local pa = ultimoModo.posMov
+    if player:isWalking() or not pa or pa.x ~= pp.x or pa.y ~= pp.y or pa.z ~= pp.z then
+        ultimoModo.mov, ultimoModo.posMov = agora, {x = pp.x, y = pp.y, z = pp.z}
+    end
+    if modosAtivos.antipush then tickAntiPush(player, agora) end
+    if modosAtivos.flores then tickFlores(player, agora) end
     if modosAtivos.ringswap then tickTroca('ringswap', player) end
     if modosAtivos.amuletswap then tickTroca('amuletswap', player) end
     if modosAtivos.fullchase and g_game.getChaseMode() ~= ChaseOpponent then g_game.setChaseMode(ChaseOpponent) end
@@ -209,9 +535,10 @@ local NOMES_MODO = {
     ringswap = 'Troca de anel', amuletswap = 'Troca de amuleto', fullchase = 'Perseguir sempre',
     seguirlider = 'Seguir lider', voltarpos = 'Voltar para a posicao',
     seguraralvo = 'Segurar alvo', trocardinheiro = 'Trocar dinheiro',
+    antipush = 'AntiPush', flores = 'Flores',
 }
 
-local function alternarModo(modo)
+alternarModo = function(modo)
     local v = not modosAtivos[modo]
     modosAtivos[modo] = v or nil
     local player = g_game.getLocalPlayer()
@@ -221,6 +548,22 @@ local function alternarModo(modo)
         modosAtivos[modo] = nil v = false
     end
     if not v then trocaEstado[modo] = nil end
+    -- AntiPush "soltar e pegar" desligado: recolhe o que ficou no seu sqm
+    if modo == 'antipush' and not v and player then
+        local c = cfgModo('antipush')
+        if c.estilo == 'pegar' then
+            local set = conjunto(c.itens)
+            local function recolher()
+                local tile = g_map.getTile(player:getPosition())
+                for _, it in ipairs(tile and tile:getItems() or {}) do
+                    if set[it:getId()] then g_game.move(it, {x = 65535, y = InventorySlotBack, z = 0}, math.max(1, it:getCount())) return end
+                end
+            end
+            recolher()
+            scheduleEvent(recolher, 400)
+        end
+        ultimoModo.apSoltou = false
+    end
     if modo == 'seguraralvo' then
         local a = g_game.getAttackingCreature()
         ultimoModo.alvoId = v and a and a:getId() or nil
@@ -992,6 +1335,7 @@ local function criarBarra(id, titulo, lista, xPadrao, yPadrao, teclaMostrar)
             executar(def, true)
         end
         cel.onMouseRelease = function(self, mousePos, button)
+            if button == MouseRightButton and def.tipo == 'modo' and CFG_MODO_PADRAO[def.modo] then configurarModo(def.modo) return true end
             if button ~= MouseRightButton or type(def.auto) ~= 'table' then return false end
             menuIcone(id, self, mousePos)
             return true
