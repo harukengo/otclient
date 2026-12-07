@@ -19,6 +19,8 @@ local pulosSeguidos = 0         -- gotos pulados seguidos (travado)
 local projetoAtual
 local painel, statusLabel
 local ultimoStatus = ''
+local emRefil = false           -- indo ao refil (o status mostra o motivo ate voltar a cacar)
+local motivoRefil = ''
 
 local LOOT_BOOK = 37053
 
@@ -200,7 +202,11 @@ local function proximo()
     indice = indice + 1
 end
 local function irPara(i) extras = nil indice = i estado = {} end
-local function cancelarAprox() extras = nil buscando = false geracaoBusca = geracaoBusca + 1 end
+local function cancelarAprox()
+    extras, buscando, geracaoBusca = nil, false, geracaoBusca + 1
+    local CAM = modules.brt_cavebot and modules.brt_cavebot.CAMINHO
+    if CAM and CAM.cancelar then pcall(CAM.cancelar, 'cave') end
+end
 
 -- waypoint mais perto contando outros andares (cada andar "vale" 25 sqm)
 local function waypointGlobal(lim)
@@ -268,7 +274,7 @@ local function aproximar(alvoIdx)
         return true
     end
     cancelarAprox()
-    buscando = true
+    buscando = MOTOR.agora()
     indice, estado = alvoIdx, {}
     local minha = geracaoBusca
     local pp = player:getPosition()
@@ -290,7 +296,7 @@ local function aproximar(alvoIdx)
         if #r == 0 then return end
         extras, extraIdx, estado = r, 1, {}
         status(string.format('Indo ate a rota (%d passos)', #r))
-    end, {maxExpandir = 150})
+    end, {maxExpandir = 150, dono = 'cave'})
     return true
 end
 
@@ -560,11 +566,13 @@ local function executar(player)
     if a.tipo == 'supplyCheck' then
         local ok, motivo = suppliesOk()
         if ok then
+            emRefil = false
             local i = labels[a.valor]
             if i then return irPara(i) end
             return proximo()
         end
-        status('Indo ao refil (' .. tostring(motivo) .. ')')
+        emRefil, motivoRefil = true, tostring(motivo)
+        status('Indo ao refil (' .. motivoRefil .. ')')
         return proximo()
     end
     if a.tipo == 'BuySupplies' then return passoComprar(player, a) end
@@ -620,6 +628,13 @@ local function executar(player)
             elseif r == 'bloqueada' then return portaBloqueada(estado.portaPerto, estado.porta and estado.porta.motivo) end
             return
         end
+        -- teleporte no mesmo andar: estava em cima/do lado do destino e "pulou" para longe = passou
+        if a.exato and estado.ultimaPp and estado.ultimaPp.z == pp.z and MOTOR.dist(estado.ultimaPp, a.pos) <= 2
+            and MOTOR.dist(pp, estado.ultimaPp) >= 8 then
+            if not extras then tentativasAprox, pulosSeguidos = 0, 0 end
+            return proximo()
+        end
+        estado.ultimaPp = {x = pp.x, y = pp.y, z = pp.z}
         local chegou = andar(player, a.pos, a.exato and 0 or 1)
         if chegou then
             if not extras then tentativasAprox, pulosSeguidos = 0, 0 end
@@ -681,12 +696,6 @@ local function executar(player)
         if a.item ~= 3180 then return end   -- corda/pa: espera trocar de andar (o passo seguinte trata)
         return proximo()
     end
-    if a.tipo == 'OpenDoors' then
-        local r = tentarPorta(player, a.pos)
-        if r == 'aberta' then estado.porta = nil return proximo() end
-        if r == 'bloqueada' then return portaBloqueada(a.pos, estado.porta and estado.porta.motivo) end
-        return
-    end
     usarNoChao(nil, a.pos)   -- escada de mao, bueiro, alavanca
 end
 
@@ -702,7 +711,15 @@ local function tick(player, pausado)
         comecar()
     end
     abrirBag()
-    if buscando then return end
+    if buscando then
+        -- busca que nunca respondeu (editor recarregado etc.): desiste depois de 30 s
+        if MOTOR.agora() - buscando > 30000 then
+            cancelarAprox()
+            aviso('o calculo do caminho ate a rota nao terminou. Cavebot desligado.')
+            CAVE.ligar(false)
+        end
+        return
+    end
     if ALVOS.ocupado() then
         -- lutando: nao conta como "travado" (o tempo do passo recomeca depois da luta)
         estado.ultimoPedido, estado.inicio, estado.pedidos = nil, nil, 0
@@ -711,8 +728,8 @@ local function tick(player, pausado)
     local a = atual()
     if a then
         local txt = extras and string.format('Indo ate a rota: %d/%d %s', extraIdx, #extras, a.tipo)
-            or string.format('Passo %d/%d: %s %s', indice, #acoes, a.tipo, a.valor or '')
-        if txt ~= ultimoStatus and not ultimoStatus:find('^Indo ao refil') then status(txt) end
+            or string.format('%sPasso %d/%d: %s %s', emRefil and ('Refil (' .. motivoRefil .. ') - ') or '', indice, #acoes, a.tipo, a.valor or '')
+        if txt ~= ultimoStatus then status(txt) end
     end
     executar(player)
 end
@@ -722,7 +739,7 @@ function CAVE.estado()
     local c = C()
     local a = atual()
     return {ligado = c and c.ligado, projeto = projetoAtual, indice = indice, total = #acoes,
-        destino = a and a.pos, acao = a and a.tipo, texto = ultimoStatus, aproximando = extras ~= nil or buscando}
+        destino = a and a.pos, acao = a and a.tipo, texto = ultimoStatus, aproximando = extras ~= nil or buscando ~= false}
 end
 
 function CAVE.ligado() local c = C() return c and c.ligado end
@@ -749,8 +766,10 @@ function CAVE.ligar(v)
         local player = g_game.getLocalPlayer()
         if player then pcall(function() player:stopAutoWalk() end) end
     end
+    if not c.ligado then emRefil = false end
     if CAVE.aoMudar then CAVE.aoMudar() end
-    if painel then CAVE.atualizar() end
+    -- remonta a aba depois (pode ter sido chamado pelo proprio checkbox/combo da aba)
+    if painel then addEvent(function() if painel then CAVE.atualizar() end end) end
 end
 
 ---------------------------------------------------------------- aba Cavebot
@@ -868,7 +887,16 @@ function CAVE.iniciar()
         cfg.cave.ligado = false   -- nunca liga sozinho ao entrar
     end
     cancelarAprox()
-    ultimoStatus = 'Desligado'
+    ultimoStatus, emRefil = 'Desligado', false
+    if cfg and cfg.cave then
+        if type(cfg.cave.supplies) ~= 'table' then cfg.cave.supplies = {} end
+        -- configuracao importada/editada: ids e limites como numero
+        for i = #cfg.cave.supplies, 1, -1 do
+            local s = cfg.cave.supplies[i]
+            if type(s) ~= 'table' or not tonumber(s.id) then table.remove(cfg.cave.supplies, i)
+            else s.id = tonumber(s.id) s.min = tonumber(s.min) or 0 s.max = tonumber(s.max) or 0 end
+        end
+    end
     acoes, labels, indice, estado = {}, {}, 1, {}
     MOTOR.registrar('cave', 40, tick)
     connect(g_game, {onOpenNpcTrade = aoAbrirTrade, onPlayerGoods = aoGoods, onTextMessage = aoMsgPorta, onTalk = aoFalaPorta})

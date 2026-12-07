@@ -58,7 +58,12 @@ function HUD.atualizar()
     local alvo = ALVOS.alvo and ALVOS.alvo()
     cor(janela.alvos, ALVOS.ligado() and not pausado, 'Alvos: ' .. (ALVOS.ligado() and (alvo and alvo:getName() or 'ligado') or 'desligado'))
     local e = CAVE.estado()
-    cor(janela.cave, e.ligado and not pausado, 'Cavebot: ' .. (e.ligado and string.format('%s (%d/%d)', e.projeto or '', e.indice or 0, e.total or 0) or 'desligado'))
+    local txtCave = 'desligado'
+    if e.ligado then
+        txtCave = e.aproximando and 'indo ate a rota' or string.format('%s (%d/%d)', e.projeto or '', e.indice or 0, e.total or 0)
+    end
+    cor(janela.cave, e.ligado and not pausado, 'Cavebot: ' .. txtCave)
+    janela.cave:setTooltip((e.texto ~= '' and e.texto or 'Cavebot') .. '\nClique para ligar/desligar')
     -- supplies do cavebot (os 3 primeiros)
     local qtd = MOTOR.contarItens()
     local t = {}
@@ -137,6 +142,10 @@ function HUD.criar()
     local x = g_settings.getNumber('brtHudX', -1)
     local y = g_settings.getNumber('brtHudY', -1)
     if x < 0 then x, y = mp:getX() + mp:getWidth() - 200, mp:getY() + 6 end
+    -- posicao salva fora da tela (trocou a resolucao): traz de volta
+    local rs = rootWidget:getSize()
+    x = math.max(0, math.min(x, rs.width - 200))
+    y = math.max(0, math.min(y, rs.height - 114))
     janela:setPosition({x = x, y = y})
     HUD.atualizar()
     evento = cycleEvent(HUD.atualizar, 1000)

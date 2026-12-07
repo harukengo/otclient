@@ -115,7 +115,7 @@ local function falar(w) g_game.talk(w) end
 local function tickCura(player, pausado)
     if not cfg then return end
     local hp = MOTOR.hp(player)
-    local mp = pct(player:getMana(), player:getMaxMana())
+    local mp = MOTOR.mp(player)
     local t = agora()
 
     if janela and janela:isVisible() and paineis.cura and t - (ultimo.barras or 0) > 300 then

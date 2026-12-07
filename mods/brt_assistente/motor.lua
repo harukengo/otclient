@@ -108,7 +108,7 @@ end
 
 function MOTOR.mp(player)
     local m = player:getMaxMana()
-    return m > 0 and player:getMana() * 100 / m or 100
+    return m > 0 and math.min(100, player:getMana() * 100 / m) or 100
 end
 
 function MOTOR.dist(a, b) return math.max(math.abs(a.x - b.x), math.abs(a.y - b.y)) end
@@ -123,8 +123,13 @@ function MOTOR.contarItens()
         if it then qtd[it:getId()] = (qtd[it:getId()] or 0) + math.max(1, it:getCount()) end
     end
     for _, cont in pairs(g_game.getContainers()) do
-        for _, it in pairs(cont:getItems()) do
-            qtd[it:getId()] = (qtd[it:getId()] or 0) + math.max(1, it:getCount())
+        -- corpo/bau aberto no chao nao e do jogador (potions no corpo nao contam como supply)
+        local ci = cont:getContainerItem()
+        local p = ci and ci:getPosition()
+        if not (p and p.x ~= 65535) then
+            for _, it in pairs(cont:getItems()) do
+                qtd[it:getId()] = (qtd[it:getId()] or 0) + math.max(1, it:getCount())
+            end
         end
     end
     return qtd

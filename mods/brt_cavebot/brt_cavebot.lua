@@ -1508,8 +1508,10 @@ local function destruirJanela()
     riscando, apagando, arrastando, calculando = nil, nil, nil, false
 end
 
+local fecharHunts
 local function aoSair()
     destruirJanela()
+    if fecharHunts then fecharHunts() end
 end
 
 ---------------------------------------------------------------- testar rota
@@ -1573,6 +1575,7 @@ end
 
 local ORDENS = {{'Mais XP por volta', 'xp'}, {'Mais perto do refil', 'perto'}, {'Level mais baixo', 'lvl'}}
 local janelaH
+fecharHunts = function() if janelaH and not janelaH:isDestroyed() then janelaH:destroy() end janelaH = nil end
 function janelaHunts()
     if janelaH and not janelaH:isDestroyed() then janelaH:destroy() janelaH = nil return end
     local hs = dadosHunts()
@@ -1713,6 +1716,8 @@ function terminate()
     g_keyboard.unbindKeyDown('Ctrl+Alt+C', alternar)
     disconnect(g_game, {onGameEnd = aoSair})
     destruirJanela()
+    if fecharHunts then fecharHunts() end
+    CAMINHO.cancelarTudo()
     if botao then botao:destroy() botao = nil end
     P = nil
 end

@@ -213,7 +213,7 @@ function HUNT.criarPainel(cont)
     local l4 = UIX.linha(s2, 22)
     UIX.texto(l4, 'Amigos (nao avisam; separados por virgula):')
     UIX.edit(l4, c.amigos or '', 320, function(t) c.amigos = t salvarCfg() end)
-    UIX.texto(s2, 'Pausar tudo = cura, alvos e cavebot param (tecla Pause volta). O cavebot tambem para em PZ de PK.', '#8a8a8a')
+    UIX.texto(s2, 'Pausar tudo = cura, alvos e cavebot param (tecla Pause volta).', '#8a8a8a')
     HUNT.atualizar()
     return painel
 end
@@ -235,7 +235,7 @@ end
 function HUNT.parar()
     MOTOR.remover('hunt')
     disconnect(g_game, {onTalk = aoFalarLoot})
-    connect(g_game, {onTextMessage = aoTexto, onTalk = aoFalar})
+    disconnect(g_game, {onTextMessage = aoTexto, onTalk = aoFalar})
     painel, rotulos = nil, {}
 end
 

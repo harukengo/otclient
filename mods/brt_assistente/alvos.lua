@@ -12,6 +12,8 @@ local ultimoPasso = 0
 local mortos = {}          -- {nome, pos, t}: monstros atacados que morreram (esperando a msg de loot)
 local corpos = {}          -- fila de corpos para abrir {pos, nome, t}
 local lootAtual            -- {pos, t, aberto, cont, ultimoMove}
+local ignorados = {}       -- [id da criatura] = ate quando ignorar (alvo que nao toma dano: preso, atras de algo)
+local vigia = {}           -- {id, hp, t}: ultima vez que a vida do alvo mudou
 local painel
 
 local function C()
@@ -63,7 +65,7 @@ local function escolher(player, c)
     local pp = player:getPosition()
     local melhor, mPeso
     for _, cr in ipairs(g_map.getSpectatorsInRange(pp, false, 7, 6)) do
-        if cr:isMonster() and not cr:isDead() and cr:getHealthPercent() > 0 then
+        if cr:isMonster() and not cr:isDead() and cr:getHealthPercent() > 0 and (ignorados[cr:getId()] or 0) < MOTOR.agora() then
             local p = cr:getPosition()
             if p.z == pp.z and not proibido(p) then
                 local prio = prioridadeDe(c, cr:getName())
@@ -271,7 +273,11 @@ local function tick(player, pausado)
     local agora = MOTOR.agora()
     if agora - ultimoTick < 200 then return end
     ultimoTick = agora
-    if agora - (ALVOS.limpezaCache or 0) > 10000 then ALVOS.limpezaCache = agora cacheCaminho = {} end
+    if agora - (ALVOS.limpezaCache or 0) > 10000 then
+        ALVOS.limpezaCache = agora
+        cacheCaminho = {}
+        for id, ate in pairs(ignorados) do if ate < agora then ignorados[id] = nil end end
+    end
     -- o jogador esta atacando um PLAYER (PvP): nao troca o alvo dele por um monstro
     local atacando = g_game.getAttackingCreature()
     if atacando and atacando:isPlayer() then alvo = nil return end
@@ -293,6 +299,17 @@ local function tick(player, pausado)
             g_game.attack(novo)
         end
         alvo = novo
+        -- alvo que nao perde vida ha 40 s (preso, atras de algo, imune): ignora por 60 s para nao travar o cavebot
+        local hp = novo:getHealthPercent()
+        if vigia.id ~= novo:getId() or vigia.hp ~= hp then
+            vigia = {id = novo:getId(), hp = hp, t = t}
+        elseif t - vigia.t > 40000 then
+            ignorados[novo:getId()] = t + 60000
+            vigia = {}
+            alvo = nil
+            pcall(g_game.cancelAttack)
+            return
+        end
         if lootAtual then lootAtual.t = MOTOR.agora() end   -- lutando: o corpo espera (nao perde o loot)
         local np = novo:getPosition()
         if np then ALVOS.ultimaPos = {x = np.x, y = np.y, z = np.z} end
@@ -437,7 +454,7 @@ function ALVOS.iniciar()
         for k, v in pairs(p) do if cfg.alvos[k] == nil then cfg.alvos[k] = v end end
         if type(cfg.alvos.loot) ~= 'table' then cfg.alvos.loot = p.loot end
     end
-    alvo, corpos, mortos, lootAtual = nil, {}, {}, nil
+    alvo, corpos, mortos, lootAtual, ignorados, vigia = nil, {}, {}, nil, {}, {}
     MOTOR.registrar('alvos', 30, tick)
     connect(g_game, {onTalk = aoFalarLoot})
     connect(g_game, {onTextMessage = aoTexto})

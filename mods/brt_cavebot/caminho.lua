@@ -142,8 +142,10 @@ local function heur(p, alvo) return dist(p, alvo) + math.abs(p.z - alvo.z) * 25 
 -- Busca de "origem" ate qualquer sqm de "alvos" (lista, todos no mesmo andar). Roda aos poucos
 -- (coroutine) para nao travar o cliente. callback(resultado ou nil, motivo)
 -- resultado = {custo, trechos = {{tipo='andar', de=pos, sqm={...}}, {tipo='passagem', p=passagem, de=pos, chega=pos}}}
+local eventos = {}   -- [dono] = evento da busca em andamento (editor e cavebot buscam sem um cancelar o outro)
 function CAMINHO.buscar(origem, alvos, callback, opcoes)
     opcoes = opcoes or {}
+    local dono = opcoes.dono or 'editor'
     if not CAMINHO.carregar() then return callback(nil, 'sem dados do mapa') end
     local alvoZ = alvos[1].z
     local alvoRef = alvos[1]
@@ -235,14 +237,20 @@ function CAMINHO.buscar(origem, alvos, callback, opcoes)
             if res then return callback(res) end
             return callback(nil, 'sem caminho')
         end
-        CAMINHO.evento = scheduleEvent(passo, 1)
+        eventos[dono] = scheduleEvent(passo, 1)
     end
-    CAMINHO.cancelar()
-    CAMINHO.evento = scheduleEvent(passo, 1)
+    CAMINHO.cancelar(dono)
+    eventos[dono] = scheduleEvent(passo, 1)
 end
 
-function CAMINHO.cancelar()
-    if CAMINHO.evento then removeEvent(CAMINHO.evento) CAMINHO.evento = nil end
+-- cancela a busca de um dono ('editor' por padrao; o cavebot do Assistente usa 'cave')
+function CAMINHO.cancelar(dono)
+    dono = dono or 'editor'
+    if eventos[dono] then removeEvent(eventos[dono]) eventos[dono] = nil end
+end
+
+function CAMINHO.cancelarTudo()
+    for d, ev in pairs(eventos) do removeEvent(ev) eventos[d] = nil end
 end
 
 -- sqm onde da para ficar perto de um NPC (o NPC esta parado no sqm dele)
