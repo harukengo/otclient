@@ -21,6 +21,9 @@ local painel, statusLabel
 local ultimoStatus = ''
 local emRefil = false           -- indo ao refil (o status mostra o motivo ate voltar a cacar)
 local motivoRefil = ''
+local temploRota                -- cacas prontas: cidade cujo templo tem rota ate a caca (label BRT_templo)
+local recusaViagem              -- {motivo, t}: o NPC do barco recusou (gold, level, PZ)
+local tentativasViagem = 0
 
 local LOOT_BOOK = 37053
 
@@ -67,6 +70,12 @@ local function ouvirRecusa(texto)
         recusaPorta = {motivo = 'porta de level', texto = texto, t = MOTOR.agora()}
     end
     if texto:find('Stay in front of the door', 1, true) then recusaPorta = {lado = true, t = MOTOR.agora()} end
+    -- barco (StdModule.travel do servidor)
+    if texto:find('enough money', 1, true) then recusaViagem = {motivo = 'sem gold suficiente para o barco', t = MOTOR.agora()}
+    elseif texto:find('You must reach level', 1, true) then recusaViagem = {motivo = 'level baixo para essa viagem', t = MOTOR.agora()}
+    elseif texto:find('blood stains', 1, true) then recusaViagem = {motivo = 'com PZ (luta recente); espere sair do PZ', t = MOTOR.agora()}
+    elseif texto:find('need a premium account in order to travel', 1, true) then recusaViagem = {motivo = 'precisa de premium', t = MOTOR.agora()}
+    elseif texto:find('You may not travel there yet', 1, true) then recusaViagem = {motivo = 'viagem bloqueada (quest)', t = MOTOR.agora()} end
 end
 local function aoMsgPorta(mode, texto) ouvirRecusa(texto) end
 local function aoFalaPorta(nome, nivel, modo, texto) ouvirRecusa(texto) end
@@ -87,6 +96,69 @@ local function parsePos(s)
 end
 
 ---------------------------------------------------------------- carregar
+-- uma linha do arquivo de acoes ('goto:x,y,z', 'travel:palavra|x,y,z|NPC|gp', ...) -> passo
+local function lerAcao(linha)
+    if type(linha) ~= 'string' then return nil end
+    local tipo, valor = linha:match('^([%w]+):(.*)$')
+    if not tipo then return nil end
+    local a = {tipo = tipo, valor = valor}
+    if tipo == 'goto' or tipo == 'use' or tipo == 'OpenDoors' then
+        local p, resto = parsePos(valor)
+        a.pos = p
+        a.exato = resto and resto:find('0') ~= nil
+        if tipo == 'use' and not p then a.item = tonumber(valor) end
+    elseif tipo == 'usewith' then
+        local id, resto = valor:match('^%s*(%d+)%s*,(.*)$')
+        a.item = tonumber(id)
+        a.pos = resto and parsePos(resto)
+    elseif tipo == 'travel' then
+        -- barco: sem a.pos (o destino fica em outro lugar; o passo cuida de chegar la)
+        local kw, x, y, z, npc, gp = valor:match('^([^|]+)|(%d+),(%d+),(%d+)|?([^|]*)|?(%d*)')
+        a.kw, a.npc, a.gp = kw, npc ~= '' and npc or nil, tonumber(gp) or 0
+        a.dest = x and {x = tonumber(x), y = tonumber(y), z = tonumber(z)} or nil
+    end
+    return a
+end
+
+-- escada/buraco: o goto antes de uma troca de andar tem que pisar exato no sqm
+local function marcarExatos(lista)
+    local ultimoGoto
+    for _, a in ipairs(lista) do
+        if a.tipo == 'goto' and a.pos then
+            if ultimoGoto and ultimoGoto.pos.z ~= a.pos.z then ultimoGoto.exato = true end
+            ultimoGoto = a
+        elseif a.tipo ~= 'label' then
+            ultimoGoto = nil
+        end
+    end
+end
+
+-- dados de viagem entre templos (gerados do mapa e dos NPCs de barco do servidor)
+local function viagens()
+    local CB = modules.brt_cavebot
+    if CB and CB.viagens then
+        local ok, v, t = pcall(CB.viagens)
+        if ok then return v, t end
+    end
+    return nil, nil
+end
+
+-- templo em que o personagem esta (ate 15 sqm do sqm do templo, mesmo andar)
+function CAVE.temploPerto(pp)
+    local _, templos = viagens()
+    if not pp or not templos then return nil end
+    for _, t in ipairs(templos) do
+        if t[4] == pp.z and math.max(math.abs(t[2] - pp.x), math.abs(t[3] - pp.y)) <= 15 then return t[1] end
+    end
+    return nil
+end
+
+-- viagem pronta do templo A ate o templo B (ou nil)
+function CAVE.viagem(A, B)
+    local v = viagens()
+    return v and A and B and v[A] and v[A][B] or nil
+end
+
 function CAVE.projetos()
     local r = {}
     if g_resources.directoryExists('/brt_cavebot') then
@@ -112,36 +184,14 @@ function CAVE.carregar(nome)
         return false
     end
     for _, linha in ipairs(d.acoes) do
-        if type(linha) == 'string' then
-            local tipo, valor = linha:match('^([%w]+):(.*)$')
-            if tipo then
-                local a = {tipo = tipo, valor = valor}
-                if tipo == 'goto' or tipo == 'use' or tipo == 'OpenDoors' then
-                    local p, resto = parsePos(valor)
-                    a.pos = p
-                    a.exato = resto and resto:find('0') ~= nil
-                    if tipo == 'use' and not p then a.item = tonumber(valor) end
-                elseif tipo == 'usewith' then
-                    local id, resto = valor:match('^%s*(%d+)%s*,(.*)$')
-                    a.item = tonumber(id)
-                    a.pos = resto and parsePos(resto)
-                elseif tipo == 'label' then
-                    labels[valor] = #acoes + 1
-                end
-                acoes[#acoes + 1] = a
-            end
+        local a = lerAcao(linha)
+        if a then
+            if a.tipo == 'label' then labels[a.valor] = #acoes + 1 end
+            acoes[#acoes + 1] = a
         end
     end
-    -- escada/buraco: o goto antes de uma troca de andar tem que pisar exato no sqm
-    local ultimoGoto
-    for i, a in ipairs(acoes) do
-        if a.tipo == 'goto' and a.pos then
-            if ultimoGoto and ultimoGoto.pos.z ~= a.pos.z then ultimoGoto.exato = true end
-            ultimoGoto = a
-        elseif a.tipo ~= 'label' then
-            ultimoGoto = nil
-        end
-    end
+    marcarExatos(acoes)
+    temploRota = type(d.templo) == 'string' and d.templo ~= '' and d.templo or nil
     for _, ar in ipairs(type(d.proibidas) == 'table' and d.proibidas or {}) do
         if tonumber(ar.x1) and tonumber(ar.z) then
             ALVOS.proibidas[#ALVOS.proibidas + 1] = {x1 = math.min(ar.x1, ar.x2), x2 = math.max(ar.x1, ar.x2),
@@ -154,6 +204,7 @@ end
 
 -- comeca do waypoint mais perto do personagem (no mesmo andar)
 local function waypointMaisPerto(lim)
+    lim = lim or labels.BRT_templo
     local player = g_game.getLocalPlayer()
     if not player then return 1 end
     local pp = player:getPosition()
@@ -211,6 +262,7 @@ end
 
 -- waypoint mais perto contando outros andares (cada andar "vale" 25 sqm)
 local function waypointGlobal(lim)
+    lim = lim or labels.BRT_templo
     local player = g_game.getLocalPlayer()
     if not player then return 1 end
     local pp = player:getPosition()
@@ -320,8 +372,9 @@ local function aproximar(alvoIdx)
                 if fila[k + 1] then return tentar(k + 1) end
                 buscando = false
                 aviso(string.format('nao achei caminho andando ate a rota (%d sqm, andar %d -> %d; pode precisar de barco). '
-                    .. 'Va para perto de %d, %d, %d e ligue de novo.%s', MOTOR.dist(pp, primeiro), pp.z, primeiro.z,
-                    primeiro.x, primeiro.y, primeiro.z,
+                    .. '%s%s', MOTOR.dist(pp, primeiro), pp.z, primeiro.z,
+                    temploRota and labels.BRT_templo and ('Va para um templo (de preferencia o de ' .. temploRota .. ') e ligue de novo: de la ele sabe o caminho, ate de barco.')
+                        or string.format('Va para perto de %d, %d, %d e ligue de novo.', primeiro.x, primeiro.y, primeiro.z),
                     semCorda and ' (Sem corda na mochila: caminhos que precisam de corda ficaram de fora.)' or ''))
                 CAVE.ligar(false)
                 return
@@ -338,9 +391,38 @@ local function aproximar(alvoIdx)
     return true
 end
 
+-- cacas prontas: no templo da cidade da caca sai pela rota do templo (compra e segue para a caca);
+-- no templo de outra cidade, faz antes a viagem pronta (a pe e de barco) ate o templo certo
+local function partirDoTemplo(pp)
+    local li = labels.BRT_templo
+    if not li or not temploRota then return false end
+    local A = CAVE.temploPerto(pp)
+    if not A then return false end
+    if A == temploRota then
+        irPara(li)
+        status('Saindo do templo de ' .. A .. ' (compra os supplies e vai para a caca)')
+        return true
+    end
+    local r = CAVE.viagem(A, temploRota)
+    if not r then return false end
+    local lista = {}
+    for _, linha in ipairs(r.acoes or {}) do
+        local a = lerAcao(linha)
+        if a and a.tipo ~= 'label' and a.tipo ~= 'gotolabel' then lista[#lista + 1] = a end
+    end
+    marcarExatos(lista)
+    irPara(li)
+    if #lista > 0 then extras, extraIdx = lista, 1 end
+    local txt = string.format('Viagem: templo de %s -> templo de %s%s', A, temploRota,
+        (r.barcos or 0) > 0 and string.format(' (%d barco(s), %d gp)', r.barcos, r.gp or 0) or ' (a pe)')
+    status(txt)
+    msg(txt)
+    return true
+end
+
 -- comeca do waypoint mais perto; se ele nao for alcancavel andando, calcula o caminho completo
 local function comecar()
-    tentativasAprox, pulosSeguidos = 0, 0
+    tentativasAprox, pulosSeguidos, tentativasViagem = 0, 0, 0
     cancelarAprox()
     local player = g_game.getLocalPlayer()
     local pp = player and g_game.isOnline() and player:getPosition()
@@ -367,6 +449,7 @@ local function comecar()
             if ok and type(dirs) == 'table' and #dirs > 0 then return irPara(i) end
         end
     end
+    if partirDoTemplo(pp) then return end
     if not aproximar(waypointGlobal(lim)) then irPara(i) end
 end
 
@@ -561,6 +644,79 @@ local function passoComprar(player, a)
     proximo()
 end
 
+-- barco: fala hi, o destino e yes; espera chegar no porto. Recusa do NPC (gold, level, PZ) para o cavebot.
+local function passoViajar(player, a)
+    local pp = player:getPosition()
+    local t = MOTOR.agora()
+    if not a.kw or not a.dest then aviso('passo de viagem invalido: ' .. tostring(a.valor)) return proximo() end
+    if pp.z == a.dest.z and MOTOR.dist(pp, a.dest) <= 8 then
+        tentativasViagem = 0
+        status('Cheguei de barco em ' .. a.kw)
+        return proximo()
+    end
+    if not estado.falou then
+        -- o NPC precisa estar a ate 3 sqm (alcance da conversa); NPC anda, entao chega perto dele
+        estado.inicio = estado.inicio or t
+        local npc
+        if a.npc then
+            for _, cr in ipairs(g_map.getSpectators(pp, false)) do
+                if cr:isNpc() and cr:getName():lower() == a.npc:lower() and cr:getPosition().z == pp.z then npc = cr break end
+            end
+        end
+        if a.npc and not npc then
+            if t - estado.inicio > 6000 then
+                aviso(string.format('o NPC %s nao esta aqui (viagem para %s). Cavebot desligado.', a.npc, a.kw))
+                CAVE.ligar(false)
+            else
+                status('Barco: procurando o NPC ' .. a.npc .. '...')
+            end
+            return
+        end
+        if npc and MOTOR.dist(pp, npc:getPosition()) > 3 then
+            if t - estado.inicio > 12000 then
+                aviso(string.format('nao consegui chegar perto do NPC %s. Cavebot desligado.', a.npc))
+                CAVE.ligar(false)
+                return
+            end
+            if not player:isWalking() and t - (estado.andou or 0) > 1000 then
+                estado.andou = t
+                local q = vizinhoLivre(npc:getPosition(), pp)
+                if q then player:autoWalk(q) end
+            end
+            return
+        end
+        recusaViagem = nil
+        estado.falou = t
+        status(string.format('Barco: falando com %s (%s, %d gp)', a.npc or 'o NPC', a.kw, a.gp or 0))
+        g_game.talk('hi')
+        return
+    end
+    if recusaViagem and recusaViagem.t >= estado.falou then
+        aviso(string.format('nao consegui viajar para %s com %s: %s.', a.kw, a.npc or 'o NPC', recusaViagem.motivo))
+        recusaViagem, tentativasViagem = nil, 0
+        CAVE.ligar(false)
+        return
+    end
+    if not estado.destino then
+        if t - estado.falou > 1500 then estado.destino = t g_game.talkChannel(MessageModes.NpcTo, 0, a.kw) end
+        return
+    end
+    if not estado.sim then
+        if t - estado.destino > 1500 then estado.sim = t g_game.talkChannel(MessageModes.NpcTo, 0, 'yes') end
+        return
+    end
+    if t - estado.sim > 6000 then
+        tentativasViagem = tentativasViagem + 1
+        if tentativasViagem >= 2 then
+            tentativasViagem = 0
+            aviso(string.format('nao consegui viajar para %s com %s (o NPC esta perto? tem %d gp na mochila?).', a.kw, a.npc or 'o NPC', a.gp or 0))
+            CAVE.ligar(false)
+            return
+        end
+        estado = {}
+    end
+end
+
 -- mochila fechada: o cliente nao enxerga os itens (supplies contam 0, corda some). Abre a principal.
 local ultimaBag = 0
 local function abrirBag(forcar)
@@ -614,6 +770,7 @@ local function executar(player)
         return proximo()
     end
     if a.tipo == 'BuySupplies' then return passoComprar(player, a) end
+    if a.tipo == 'travel' then return passoViajar(player, a) end
     if a.tipo == 'use' and a.item then
         g_game.useInventoryItem(a.item)
         return proximo()

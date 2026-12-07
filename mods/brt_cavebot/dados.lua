@@ -43,7 +43,7 @@ BRTCB_DADOS.refil = {
   {npc = 'Dark Rodo', x = 466, y = 409, z = 5, cidade = 'mawr'},
   {npc = 'Dark Rodo', x = 528, y = 452, z = 5, cidade = 'jungle'},
   {npc = 'Dark Rodo', x = 145, y = 464, z = 5, cidade = 'city of sand'},
-  {npc = 'Dark Rodo', x = 527, y = 718, z = 5, cidade = 'linfres forest'},
+  {npc = 'Dark Rodo', x = 546, y = 720, z = 5, cidade = 'linfres forest'},
   {npc = 'Dark Rodo', x = 420, y = 865, z = 5, cidade = 'misterious island'},
   {npc = 'Ntx Frontline', x = 458, y = 1964, z = 5, cidade = ''},
   {npc = 'Dark Rodo', x = 1194, y = 1975, z = 5, cidade = 'fangorn forest'},

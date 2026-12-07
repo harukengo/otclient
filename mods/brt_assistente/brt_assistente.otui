@@ -253,6 +253,9 @@ BrtAssistente < MainWindow
     BrtAba
       id: abaHunt
       !text: tr('Hunt')
+    BrtAba
+      id: abaIcones
+      !text: tr('Icones')
 
   HorizontalSeparator
     id: sep

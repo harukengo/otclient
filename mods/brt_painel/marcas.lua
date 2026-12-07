@@ -37,7 +37,7 @@ BRTP_MARCAS.refil = {
   {'Dark Rodo', 466, 409, 5, 'Mawr'},
   {'Dark Rodo', 528, 452, 5, 'Jungle'},
   {'Dark Rodo', 145, 464, 5, 'City Of Sand'},
-  {'Dark Rodo', 527, 718, 5, 'Linfres Forest'},
+  {'Dark Rodo', 546, 720, 5, 'Linfres Forest'},
   {'Dark Rodo', 420, 865, 5, 'Misterious Island'},
   {'Ntx Frontline', 458, 1964, 5, ''},
   {'Dark Rodo', 1194, 1975, 5, 'Fangorn Forest'},

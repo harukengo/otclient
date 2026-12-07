@@ -463,6 +463,7 @@ local DICAS = {
     alvos = 'Alvos: escolhe e ataca os monstros, usa magias/runas de ataque e pega o loot.',
     cave = 'Cavebot: executa o que voce riscou no mapa. Supplies abaixo do minimo = vai ao refil.',
     hunt = 'Hunt: lucro e xp por hora, alarmes de player/PK/PM. Tecla Pause pausa tudo.',
+    icones = 'Icones: marque o que aparece na tela, clique na tecla para trocar a hotkey. Salvo por personagem.',
     cura = 'Dica: ligue a cura em cima. Desligue a cura da aba Vida/Mana para nao curar em dobro.',
     suporte = 'Marque o que deve ficar sempre ativo.',
     magias = 'Duplo clique numa magia = usar. Verde = cura, azul = suporte, vermelho = ataque.',
@@ -574,9 +575,10 @@ local function criarJanela()
     paineis.alvos = ALVOS.criarPainel(cont)
     paineis.cave = CAVE.criarPainel(cont)
     paineis.hunt = HUNT.criarPainel(cont)
+    paineis.icones = ICONES_ABA.criarPainel(cont)
     paineis.bot = g_ui.createWidget('BrtPainelBot', cont)
     abas = {cura = janela.abas.abaCura, suporte = janela.abas.abaSuporte, magias = janela.abas.abaMagias,
-        alvos = janela.abas.abaAlvos, cave = janela.abas.abaCave, hunt = janela.abas.abaHunt}
+        alvos = janela.abas.abaAlvos, cave = janela.abas.abaCave, hunt = janela.abas.abaHunt, icones = janela.abas.abaIcones}
     for id, b in pairs(abas) do b.onClick = function() mostrarAba(id) end end
     local barra = janela.barraBot
     barra.liga.onClick = function()
@@ -788,7 +790,7 @@ local function aoSair()
     if eventoCura then removeEvent(eventoCura) eventoCura = nil end
     MOTOR.parar()
     MOTOR.pausado = false
-    pcall(ALVOS.parar) pcall(CAVE.parar) pcall(HUNT.parar)
+    pcall(ALVOS.parar) pcall(CAVE.parar) pcall(HUNT.parar) pcall(ICONES_ABA.parar)
     HUD.destruir()
     if eventoVigia then removeEvent(eventoVigia) eventoVigia = nil end
     -- devolve os controles do bot antes de destruir a janela (senao iriam junto)
@@ -833,15 +835,28 @@ function cacar(h, nome)
         avisos[#avisos + 1] = 'ATENCAO: a rota usa corda e nao achei a sua corda na mochila (confira o id na aba Cavebot).'
     end
     local pp = player and player:getPosition()
-    if pp and h.x and (pp.z ~= h.z or math.max(math.abs(pp.x - h.x), math.abs(pp.y - h.y)) > 30) then
-        avisos[#avisos + 1] = 'Voce esta longe: o cavebot tenta calcular o caminho ate a hunt (escadas, cordas, portas, teleportes).\n'
-            .. 'Se precisar de barco ou de outra ilha, ele avisa: va ate perto da hunt (botao Ver no mapa) e ligue de novo.'
+    local longe = pp and h.x and (pp.z ~= h.z or math.max(math.abs(pp.x - h.x), math.abs(pp.y - h.y)) > 30)
+    local A = pp and CAVE.temploPerto(pp)
+    local saida
+    if h.templo and A == h.templo then
+        saida = 'Saida: daqui do templo de ' .. A .. ' (compra os supplies no NPC e vai para a caca).'
+    elseif h.templo and A and CAVE.viagem(A, h.templo) then
+        local r = CAVE.viagem(A, h.templo)
+        saida = string.format('Saida: viagem do templo de %s ate o templo de %s%s, depois compra e vai para a caca.', A, h.templo,
+            (r.barcos or 0) > 0 and string.format(' (%d barco(s), %d gp: leve o gold)', r.barcos, r.gp or 0) or ' (a pe)')
+    elseif h.templo and A then
+        avisos[#avisos + 1] = string.format('Do templo de %s nao ha viagem pronta ate %s: va para o templo de %s e aperte Cacar de novo.', A, h.templo, h.templo)
+    elseif h.templo and longe then
+        avisos[#avisos + 1] = 'Voce esta longe da caca: o mais facil e ir para um templo (de preferencia o de ' .. h.templo .. ') e apertar Cacar de novo.\n'
+            .. 'De um templo ele sabe o caminho, inclusive de barco. Daqui ele tenta calcular o caminho andando.'
+    elseif longe then
+        avisos[#avisos + 1] = 'Esta caca fica numa ilha sem barco a partir dos templos: leve o personagem para perto dela (Ver no mapa) e ligue de novo.'
     end
     local temSupply = #((cfg.cave and cfg.cave.supplies) or {}) > 0
     local texto = string.format('Cacar em %s?\n\nMonstros: %s\nRefil: %s%s (%d sqm)\nLevel sugerido: ~%d\n\n'
         .. 'Vai ligar: cura, alvos (estes monstros + loot) e cavebot.%s%s',
         h.cidade ~= '' and h.cidade or 'area', h.mons, h.npc, h.cidade ~= '' and (' em ' .. h.cidade) or '', h.ida, h.lvl,
-        temSupply and '\nSupplies: os seus (aba Cavebot).' or '\nSupplies: sugeridos para a sua vocacao e level.',
+        (temSupply and '\nSupplies: os seus (aba Cavebot).' or '\nSupplies: sugeridos para a sua vocacao e level.') .. (saida and ('\n' .. saida) or ''),
         #avisos > 0 and ('\n\n' .. table.concat(avisos, '\n')) or '')
     local caixa
     local function comecar()

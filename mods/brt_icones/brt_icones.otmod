@@ -1,0 +1,10 @@
+Module
+  name: brt_icones
+  description: BRTibia - icones de tela com hotkeys (caca e war) - uso pessoal
+  author: BRTibia
+  autoload: true
+  autoload-priority: 9000
+  sandboxed: true
+  scripts: [ config_icones, brt_icones ]
+  @onLoad: init()
+  @onUnload: terminate()

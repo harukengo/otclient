@@ -47,6 +47,8 @@ local mostrarSpawns = false
 local proibindo          -- retangulo sendo desenhado no modo 'proibir'
 local eventoAoVivo
 local eventoRedesenho, eventoEscadas
+local destaque          -- caca pronta mostrada pelo "Ver no mapa" (volta, inicio, NPC do refil e templo)
+local botaoVoltarLista
 local calculando = false
 local botao
 -- troca de andar sozinha ao riscar: passou o risco por escada/buraco/corda/teleporte, o mapa
@@ -145,6 +147,7 @@ local function rotulo(pos, texto, cor)
         rotulos[usadosRot] = w
     end
     w:setText(texto)
+    if #texto > 3 then w:resizeToText() end   -- CACA, REFIL, TEMPLO
     w:setColor(cor or '#ffffff')
     mapa:centerInPosition(w, pos)
     if not w:isVisible() then w:show() end
@@ -293,6 +296,30 @@ end
 
 local desenharTudo
 
+-- "Ver no mapa": volta da caca em destaque, inicio, onde compra e o templo de onde sai
+function desenharDestaque(z)
+    local h = destaque
+    if not h then return end
+    local wps = {}
+    for _, w in ipairs(h.wps or {}) do wps[#wps + 1] = {x = w[1], y = w[2], z = w[3]} end
+    if #wps > 1 then wps[#wps + 1] = wps[1] end
+    desenharCaminho(wps, '#ff40ff', z, passoPeloZoom())
+    local ini = wps[1] or {x = h.x, y = h.y, z = h.z}
+    if ini.z == z then
+        marca(ini, '#ff40ff', 14, '#ffffff', nil, 'Inicio da caca: ' .. (h.mons or ''))
+        rotulo({x = ini.x, y = ini.y - 2, z = ini.z}, 'CACA', '#ff80ff')
+    end
+    if h.nz == z and h.nx then
+        marca({x = h.nx, y = h.ny, z = h.nz}, COR.npc, 12, '#000000', nil, 'Refil: ' .. (h.npc or ''))
+        rotulo({x = h.nx, y = h.ny - 2, z = h.nz}, 'REFIL', '#c8ff80')
+    end
+    local tp = h.templo and temploPos(h.templo)
+    if tp and tp.z == z then
+        marca(tp, '#ffffff', 12, '#2050ff', nil, 'Templo de ' .. h.templo .. ' (o Cacar sai daqui)')
+        rotulo({x = tp.x, y = tp.y - 2, z = tp.z}, 'TEMPLO', '#ffffff')
+    end
+end
+
 local function redesenhar()
     if not mapa then return end
     eventoRedesenho = nil
@@ -372,6 +399,7 @@ desenharTudo = function()
     desenharEscadas(z)
     desenharProibidas(z)
     desenharSpawns(z)
+    desenharDestaque(z)
     desenharAoVivo(z)
 end
 
@@ -1503,6 +1531,9 @@ local function destruirJanela()
     if eventoRedesenho then removeEvent(eventoRedesenho) eventoRedesenho = nil end
     if eventoEscadas then removeEvent(eventoEscadas) eventoEscadas = nil end
     limparMarcas()
+    destaque = nil
+    if botaoVoltarLista and not botaoVoltarLista:isDestroyed() then botaoVoltarLista:destroy() end
+    botaoVoltarLista = nil
     if janela then janela:destroy() end
     janela, mapa, zDesenhado = nil, nil, nil
     riscando, apagando, arrastando, calculando = nil, nil, nil, false
@@ -1573,9 +1604,26 @@ local function dadosHunts()
     return hunts
 end
 
+-- viagens prontas entre templos (a pe e de barco) e posicoes dos templos (dados_viagens.lua)
+function viagens()
+    if not BRT_VIAGENS and not _G.BRT_VIAGENS then pcall(dofile, 'dados_viagens') end
+    return BRT_VIAGENS or _G.BRT_VIAGENS, BRT_TEMPLOS or _G.BRT_TEMPLOS
+end
+
+function temploPos(nome)
+    local _, t = viagens()
+    for _, x in ipairs(t or {}) do if x[1] == nome then return {x = x[2], y = x[3], z = x[4]} end end
+    return nil
+end
+
 local ORDENS = {{'Mais XP por volta', 'xp'}, {'Mais perto do refil', 'perto'}, {'Level mais baixo', 'lvl'}}
 local janelaH
-fecharHunts = function() if janelaH and not janelaH:isDestroyed() then janelaH:destroy() end janelaH = nil end
+fecharHunts = function()
+    if janelaH and not janelaH:isDestroyed() then janelaH:destroy() end
+    janelaH = nil
+    if botaoVoltarLista and not botaoVoltarLista:isDestroyed() then botaoVoltarLista:destroy() end
+    botaoVoltarLista = nil
+end
 function janelaHunts()
     if janelaH and not janelaH:isDestroyed() then janelaH:destroy() janelaH = nil return end
     local hs = dadosHunts()
@@ -1596,7 +1644,7 @@ function janelaHunts()
         local proj = {nome = nome, espaco = 6, tracos = {hunt = {}, ida = {}, volta = {}}, wps = wps, inicio = 1, mw = {},
             proibidas = {}, refil = refil, vender = 'book', cube = false, municao = false}
         local ok1 = pcall(g_resources.writeFileContents, PASTA .. '/' .. nome .. '.json', json.encode(proj))
-        local ok2 = pcall(g_resources.writeFileContents, PASTA .. '/' .. nome .. '.acoes.json', json.encode({acoes = h.acoes, proibidas = {}, versao = 1}))
+        local ok2 = pcall(g_resources.writeFileContents, PASTA .. '/' .. nome .. '.acoes.json', json.encode({acoes = h.acoes, proibidas = {}, versao = 1, templo = h.templo}))
         if not ok1 or not ok2 then msg('Nao consegui gravar a caca.') return nil end
         return nome
     end
@@ -1604,6 +1652,42 @@ function janelaHunts()
         if not janela or not janela:isVisible() then abrir() end
         mapa:setCameraPosition({x = h.x, y = h.y, z = h.z})
         mostrarSpawns = true
+        if not comecar then
+            -- mostra a caca de perto, com a volta, o NPC e o templo marcados; esconde a lista para ver o mapa
+            destaque = h
+            if mapa:getZoom() < 3 then pcall(function() mapa:setZoom(3) end) end
+            local wp = h.wps and h.wps[1]
+            if wp then mapa:setCameraPosition({x = wp[1], y = wp[2], z = wp[3]}) end
+            local mm = modules.game_minimap and modules.game_minimap.getMiniMapUi and modules.game_minimap.getMiniMapUi()
+            if mm then
+                pcall(function()
+                    local p = wp and {x = wp[1], y = wp[2], z = wp[3]} or {x = h.x, y = h.y, z = h.z}
+                    if not mm:getFlag(p) then mm:addFlag(p, 9, 'Caca: ' .. (h.mons or ''), true) end
+                    local tp = h.templo and temploPos(h.templo)
+                    if tp and not mm:getFlag(tp) then mm:addFlag(tp, 9, 'Templo de ' .. h.templo .. ' (o Cacar sai daqui)', true) end
+                end)
+            end
+            msg(string.format('Caca em %d, %d, %d (andar %d)%s. Marcada aqui e no minimapa do jogo.', wp and wp[1] or h.x, wp and wp[2] or h.y,
+                wp and wp[3] or h.z, wp and wp[3] or h.z, h.templo and (' - o Cacar sai do templo de ' .. h.templo) or ''))
+            if janelaH and not janelaH:isDestroyed() then
+                janelaH:hide()
+                if botaoVoltarLista and not botaoVoltarLista:isDestroyed() then botaoVoltarLista:destroy() end
+                botaoVoltarLista = g_ui.createWidget('Button', janela)
+                botaoVoltarLista:setText('<< Voltar para a lista de cacas')
+                botaoVoltarLista:setWidth(230)
+                botaoVoltarLista:setColor('#ffd060')
+                botaoVoltarLista:addAnchor(AnchorTop, 'parent', AnchorTop)
+                botaoVoltarLista:addAnchor(AnchorHorizontalCenter, 'parent', AnchorHorizontalCenter)
+                botaoVoltarLista:setMarginTop(108)
+                botaoVoltarLista.onClick = function(b)
+                    if janelaH and not janelaH:isDestroyed() then janelaH:show() janelaH:raise() janelaH:focus() end
+                    b:destroy()
+                    botaoVoltarLista = nil
+                end
+            end
+        else
+            destaque = nil
+        end
         if comecar then
             guardarDesfazer()
             local esp = P.espaco
@@ -1654,11 +1738,15 @@ function janelaHunts()
             c.nivel:setTooltip('Level sugerido (estimativa pelo monstro mais forte)')
             c.monstros:setText(h.mons)
             local function mil(n) return tostring(n):reverse():gsub('(%d%d%d)', '%1.'):reverse():gsub('^%.', '') end
-            c.info:setText(string.format('%s%s%s  |  refil a %d sqm  |  ~%s xp/volta%s', h.vip and '[VIP] ' or '',
-                h.npc, h.cidade ~= '' and (' (' .. h.cidade .. ')') or '', h.ida, mil(h.exp), h.porta and '  |  porta' or ''))
+            c.info:setText(string.format('%s%s  |  %s  |  ~%s xp/volta%s', h.vip and '[VIP] ' or '',
+                h.templo and ('sai do templo de ' .. h.templo) or 'sem saida do templo (ilha)',
+                'refil ' .. h.npc .. ' a ' .. h.ida .. ' sqm', mil(h.exp), h.porta and '  |  porta' or ''))
             if h.vip then c.info:setColor('#ffd060') end
-            c:setTooltip(string.format('Area em %d, %d, %d (andar %d)\nRefil no NPC %s%s\nRota real: %d sqm da hunt ate o NPC e %d sqm de volta\n~%s xp por volta\nMonstros: %s%s',
-                h.x, h.y, h.z, h.z, h.npc, h.cidade ~= '' and (' (' .. h.cidade .. ')') or '', h.ida, h.volta, mil(h.exp), h.mons,
+            c:setTooltip(string.format('Area em %d, %d, %d (andar %d)\n%s\nRefil no NPC %s%s\nRota real: %d sqm da hunt ate o NPC e %d sqm de volta\n~%s xp por volta\nMonstros: %s%s',
+                h.x, h.y, h.z, h.z,
+                h.templo and string.format('O Cacar sai do templo de %s (%d sqm ate o NPC, compra e vai para a caca). De outro templo ele viaja ate la (a pe ou de barco).', h.templo, h.tpassos or 0)
+                    or 'Sem saida andando do templo (ilha sem barco ate la): leve o personagem para perto da caca.',
+                h.npc, h.cidade ~= '' and (' (' .. h.cidade .. ')') or '', h.ida, h.volta, mil(h.exp), h.mons,
                 (h.porta and '\nTem porta no caminho: o cavebot tenta abrir; se nao abrir para voce, ele avisa e para.' or '')
                 .. (h.vip and '\nPorta so para VIP no caminho.' or '')))
             c.ver.onClick = function() irPara(h, false) end
