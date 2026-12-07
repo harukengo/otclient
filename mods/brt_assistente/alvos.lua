@@ -56,7 +56,8 @@ local function alcancavel(de, para, id)
     local k = id or (para.x .. ',' .. para.y)
     local c = cacheCaminho[k]
     if c and t - c.t < 1000 and c.x == para.x and c.y == para.y and c.dx == de.x and c.dy == de.y then return c.ok end
-    local ok, dirs, res = pcall(g_map.findPath, de, para, 400, 16)   -- 16 = ignora criaturas no caminho
+    -- 16 = ignora criaturas no caminho, 4 = passa por campos (fogo/veneno/energia de uma box)
+    local ok, dirs, res = pcall(g_map.findPath, de, para, 400, 16 + 4)
     local r = ok and (res == 0 or (type(dirs) == 'table' and #dirs > 0)) or false
     cacheCaminho[k] = {ok = r, t = t, x = para.x, y = para.y, dx = de.x, dy = de.y}
     return r
@@ -73,7 +74,9 @@ local function escolher(player, c)
                 if prio then
                     local d = MOTOR.dist(pp, p)
                     local peso = prio * 1000 + d * 10 + cr:getHealthPercent() / 20
-                    if (not mPeso or peso < mPeso) and alcancavel(pp, p, cr:getId()) then melhor, mPeso = cr, peso end
+                    -- distancia (mago/paladino): basta ter linha de visao, mesmo sem caminho ate o monstro
+                    local ve = c.modo ~= 'perseguir' and d <= 7 and g_map.isSightClear and g_map.isSightClear(pp, p)
+                    if (not mPeso or peso < mPeso) and (alcancavel(pp, p, cr:getId()) or ve) then melhor, mPeso = cr, peso end
                 end
             end
         end
@@ -207,7 +210,7 @@ local function tickLoot(player, c)
     if MOTOR.dist(pp, L.pos) > 1 then
         if not player:isWalking() and t - ultimoPasso > 800 then
             ultimoPasso = t
-            player:autoWalk(L.pos)
+            MOTOR.andar(player, L.pos)
         end
         return
     end
@@ -233,6 +236,7 @@ local function tickLoot(player, c)
                 return
             end
             L.ultimoMove = t
+            if not GOLD[it:getId()] then ALVOS.anotarLoot(it:getId(), nil) end
             g_game.move(it, dest:getSlotPosition(dest:getItemsCount()), it:getCount())
             return
         end
@@ -249,6 +253,28 @@ local function singular(n)
     for _, c2 in ipairs(cands) do if type(c2) == 'string' and (P[c2] or MOEDAS[c2]) then return c2 end end
     return n
 end
+-- o que veio de loot (para o cavebot vender no NPC da cidade so isso, nunca o equipamento do jogador)
+local ultimoSalvarLoot = 0
+function ALVOS.anotarLoot(id, nome)
+    local c = C()
+    if not c then return end
+    c.lootIds = type(c.lootIds) == 'table' and c.lootIds or {}
+    c.lootNomes = type(c.lootNomes) == 'table' and c.lootNomes or {}
+    local mudou = false
+    if id and not c.lootIds[tostring(id)] then
+        local n = 0 for _ in pairs(c.lootIds) do n = n + 1 end
+        if n < 400 then c.lootIds[tostring(id)] = true mudou = true end
+    end
+    if nome and nome ~= '' and not c.lootNomes[nome] then
+        local n = 0 for _ in pairs(c.lootNomes) do n = n + 1 end
+        if n < 400 then c.lootNomes[nome] = true mudou = true end
+    end
+    if mudou and MOTOR.agora() - ultimoSalvarLoot > 30000 then
+        ultimoSalvarLoot = MOTOR.agora()
+        if salvarCfg then salvarCfg() end
+    end
+end
+
 function ALVOS.itensDoLoot(resto)
     local r = {}
     if type(resto) ~= 'string' then return r end
@@ -293,7 +319,10 @@ aoTexto = function(mode, texto)
     local pego = primeira:match('^AutoLoot Coll?ected:%s*(.*)$')
     if pego then
         local nomes = {}
-        for _, e in ipairs(ALVOS.itensDoLoot(pego)) do nomes[e] = true end
+        for _, e in ipairs(ALVOS.itensDoLoot(pego)) do
+            nomes[e] = true
+            if not MOEDAS[e] then ALVOS.anotarLoot(nil, e) end
+        end
         autoloot[#autoloot + 1] = {t = MOTOR.agora(), nomes = nomes}
         if #autoloot > 10 then table.remove(autoloot, 1) end
         return

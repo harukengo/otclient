@@ -393,28 +393,48 @@ end
 
 -- cacas prontas: no templo da cidade da caca sai pela rota do templo (compra e segue para a caca);
 -- no templo de outra cidade, faz antes a viagem pronta (a pe e de barco) ate o templo certo
+local function vendaDe(A)
+    local CB = modules.brt_cavebot
+    if not A or not CB or not CB.vendas then return nil end
+    local ok, v = pcall(CB.vendas)
+    return ok and v and v[A] or nil
+end
+
+-- do templo: (vende o loot no NPC da cidade) -> (viaja ate o templo da caca) -> NPC do refil -> caca
 local function partirDoTemplo(pp)
     local li = labels.BRT_templo
     if not li or not temploRota then return false end
     local A = CAVE.temploPerto(pp)
     if not A then return false end
-    if A == temploRota then
-        irPara(li)
-        status('Saindo do templo de ' .. A .. ' (compra os supplies e vai para a caca)')
-        return true
-    end
-    local r = CAVE.viagem(A, temploRota)
-    if not r then return false end
+    local r = A ~= temploRota and CAVE.viagem(A, temploRota) or nil
+    if A ~= temploRota and not r then return false end
     local lista = {}
-    for _, linha in ipairs(r.acoes or {}) do
-        local a = lerAcao(linha)
-        if a and a.tipo ~= 'label' and a.tipo ~= 'gotolabel' then lista[#lista + 1] = a end
+    local function add(linhas)
+        for _, linha in ipairs(linhas or {}) do
+            local a = lerAcao(linha)
+            if a and a.tipo ~= 'label' and a.tipo ~= 'gotolabel' then lista[#lista + 1] = a end
+        end
     end
+    local c = C()
+    local v = vendaDe(A)
+    local vende = v and c.vender ~= false and CAVE.temLootParaVender()
+    if vende then
+        add(v.ida)
+        lista[#lista + 1] = {tipo = 'SellLoot', valor = v.npc}
+        add(v.volta)
+    end
+    if r then add(r.acoes) end
     marcarExatos(lista)
     irPara(li)
     if #lista > 0 then extras, extraIdx = lista, 1 end
-    local txt = string.format('Viagem: templo de %s -> templo de %s%s', A, temploRota,
-        (r.barcos or 0) > 0 and string.format(' (%d barco(s), %d gp)', r.barcos, r.gp or 0) or ' (a pe)')
+    local txt
+    if r then
+        txt = string.format('Viagem: templo de %s -> templo de %s%s', A, temploRota,
+            (r.barcos or 0) > 0 and string.format(' (%d barco(s), %d gp)', r.barcos, r.gp or 0) or ' (a pe)')
+    else
+        txt = 'Saindo do templo de ' .. A .. ' (compra os supplies e vai para a caca)'
+    end
+    if vende then txt = 'Vendendo o loot no ' .. v.npc .. ', depois: ' .. txt end
     status(txt)
     msg(txt)
     return true
@@ -427,6 +447,9 @@ local function comecar()
     local player = g_game.getLocalPlayer()
     local pp = player and g_game.isOnline() and player:getPosition()
     if not pp then return irPara(1) end
+    -- no templo sempre sai pela rota do templo (vende o loot, compra no NPC e so depois vai para a caca),
+    -- mesmo que algum ponto da caca ou da volta do refil esteja perto do templo
+    if partirDoTemplo(pp) then return end
     -- com supplies em dia comeca pela parte da caca (antes do label de refil), senao pode ser qualquer ponto
     local lim = labels.BRT_refil
     if lim and next(g_game.getContainers()) ~= nil and not suppliesOk() then lim = nil end
@@ -488,7 +511,7 @@ local function andar(player, pos, precisao)
         local alvo = pos
         local tile = g_map.getTile(pos)
         if precisao >= 1 and tile and not tile:isWalkable() then alvo = vizinhoLivre(pos, pp) or pos end
-        player:autoWalk(alvo)
+        MOTOR.andar(player, alvo)
     end
     return false
 end
@@ -577,9 +600,103 @@ usarNoChao = function(item, pos)
 end
 
 -- compra no NPC (potions/runas/municao que ele vende), ate o maximo de cada supply
-local npcTrade, dinheiro
+local npcTrade, dinheiro, goods
 local function aoAbrirTrade(itens) npcTrade = itens end
-local function aoGoods(money) dinheiro = tonumber(money) end
+local function aoGoods(money, itens)
+    dinheiro = tonumber(money)
+    goods = {}
+    for _, e in ipairs(itens or {}) do
+        local it = e[1]
+        if it then goods[it:getId()] = (goods[it:getId()] or 0) + (tonumber(e[2]) or 0) end
+    end
+end
+
+-- loot que o Assistente pegou (ids) ou que o Autoloot do servidor pegou (nomes): so isso e vendido
+local function lootVendavel(id, nome)
+    local A = cfg and cfg.alvos
+    if not A then return false end
+    if A.lootIds and A.lootIds[tostring(id)] then return true end
+    if A.lootNomes and nome and A.lootNomes[nome:lower()] then return true end
+    return false
+end
+local function naoVender(id)
+    local c = C()
+    for _, s in ipairs(c.supplies or {}) do if tonumber(s.id) == id then return true end end
+    for x in tostring(c.corda or ''):gmatch('%d+') do if tonumber(x) == id then return true end end
+    for x in tostring(c.pa or ''):gmatch('%d+') do if tonumber(x) == id then return true end end
+    for x in tostring(c.naoVender or ''):gmatch('%d+') do if tonumber(x) == id then return true end end
+    return false
+end
+function CAVE.temLootParaVender()
+    local A = cfg and cfg.alvos
+    if not A then return false end
+    if A.lootNomes and next(A.lootNomes) then return true end   -- Autoloot: o cliente nao sabe o nome do item, so o NPC
+    local qtd = MOTOR.contarItens()
+    for id, n in pairs(qtd) do
+        if n > 0 and A.lootIds and A.lootIds[tostring(id)] and not naoVender(id) then return true end
+    end
+    return false
+end
+
+-- vende no NPC (hi, trade) o loot que ele compra; nunca equipamento vestido, supplies, corda, pa
+local function passoVender(player, a)
+    local t = MOTOR.agora()
+    estado.inicio = estado.inicio or t
+    if t - estado.inicio > 30000 then
+        pcall(g_game.closeNpcTrade)
+        aviso('nao consegui vender no ' .. tostring(a.valor) .. ' (continua a caca)')
+        return proximo()
+    end
+    if not estado.falou then
+        -- chega perto do NPC (conversa ate 3 sqm)
+        local npc
+        for _, cr in ipairs(g_map.getSpectators(player:getPosition(), false)) do
+            if cr:isNpc() and cr:getName():lower() == tostring(a.valor):lower() then npc = cr break end
+        end
+        if npc and MOTOR.dist(player:getPosition(), npc:getPosition()) > 3 then
+            if not player:isWalking() and t - (estado.andou or 0) > 1000 then
+                estado.andou = t
+                MOTOR.andar(player, npc:getPosition())
+            end
+            if t - estado.inicio < 12000 then return end
+        end
+        estado.falou, npcTrade, goods = t, nil, nil
+        g_game.talk('hi')
+        return
+    end
+    if not estado.pediuTrade and t - estado.falou > 1200 then
+        estado.pediuTrade = t
+        g_game.talkChannel(MessageModes.NpcTo, 0, 'trade')
+        return
+    end
+    if not npcTrade then
+        if estado.pediuTrade and t - estado.pediuTrade > 3000 and not estado.repetiu then
+            estado.repetiu = true
+            g_game.talk('trade')
+        end
+        return
+    end
+    if t - (estado.ultimaVenda or 0) < 600 then return end
+    estado.vendido = estado.vendido or {}
+    for _, it in ipairs(npcTrade) do
+        local item, nome, preco = it[1], it[2], tonumber(it[5]) or 0
+        if item and preco > 0 then
+            local id = item:getId()
+            local tem = (goods and goods[id]) or 0
+            if tem > 0 and not estado.vendido[id] and lootVendavel(id, nome) and not naoVender(id) then
+                estado.vendido[id] = true
+                estado.ultimaVenda = t
+                estado.total = (estado.total or 0) + math.min(tem, 100) * preco
+                g_game.sellItem(item, math.min(tem, 100), true)
+                return
+            end
+        end
+    end
+    pcall(g_game.closeNpcTrade)
+    g_game.talk('bye')
+    if (estado.total or 0) > 0 then status(string.format('Loot vendido (~%d gp)', estado.total)) end
+    proximo()
+end
 
 local function passoComprar(player, a)
     local c = C()
@@ -770,6 +887,7 @@ local function executar(player)
         return proximo()
     end
     if a.tipo == 'BuySupplies' then return passoComprar(player, a) end
+    if a.tipo == 'SellLoot' then return passoVender(player, a) end
     if a.tipo == 'travel' then return passoViajar(player, a) end
     if a.tipo == 'use' and a.item then
         g_game.useInventoryItem(a.item)
@@ -939,6 +1057,22 @@ end
 
 function CAVE.ligado() local c = C() return c and c.ligado end
 
+-- "Refil agora": vai ao NPC do refil ja (sem esperar acabar o supply), compra e volta para a caca
+function CAVE.refilAgora()
+    local c = C()
+    if c and #acoes == 0 and c.projeto and c.projeto ~= '' then CAVE.carregar(c.projeto) end
+    if not c or #acoes == 0 then aviso('ligue um cavebot (ou use Cacar) antes do Refil agora.') return false end
+    local i = labels.BRT_refil
+    if not i then aviso('este cavebot nao tem o label BRT_refil.') return false end
+    cancelarAprox()
+    irPara(i + 1)
+    emRefil, motivoRefil = true, 'pedido seu'
+    if not c.ligado then CAVE.ligar(true) irPara(i + 1) emRefil, motivoRefil = true, 'pedido seu' end
+    status('Indo ao refil (pedido seu)')
+    msg('[Cavebot] Indo ao refil agora.')
+    return true
+end
+
 function CAVE.ligar(v)
     local c = C()
     if not c then return end
@@ -1034,6 +1168,7 @@ montar = function()
         end
     end)
     UIX.botao(l1, 'Atualizar lista', function() montar() end)
+    UIX.botao(l1, 'Refil agora', function() CAVE.refilAgora() end)
     local bc = UIX.botao(l1, 'Cacas prontas', function()
         if modules.brt_cavebot and modules.brt_cavebot.janelaHunts then modules.brt_cavebot.janelaHunts() end
     end)
@@ -1058,6 +1193,11 @@ montar = function()
     local ep = UIX.edit(l3, tostring(c.pa or '3457'), 90, function(t) c.pa = t salvarCfg() end)
     ep:setTooltip('Id da pa que voce usa (pode por mais de um, separados por virgula). Padrao: 3457')
     UIX.texto(l3, '(mais de um: separe por virgula)', '#8a8a8a')
+    local l4 = UIX.linha(s2, 22)
+    UIX.check(l4, 'Vender o loot ao sair do templo', c.vender ~= false, function(v) c.vender = v salvarCfg() end, 260)
+    UIX.texto(l4, 'Nunca vender (ids):')
+    local en = UIX.edit(l4, tostring(c.naoVender or ''), 120, function(t) c.naoVender = t salvarCfg() end)
+    en:setTooltip('So e vendido o que veio de loot (pego pelo Assistente ou pelo Autoloot). Supplies, corda e pa nunca.')
     local s3 = UIX.secao(col, 'Como usar', '#ffffff22')
     UIX.texto(s3, 'Mais facil: clique em "Cacas prontas", escolha uma hunt e aperte Cacar (ja vem com caca e refil).\n'
         .. 'Ou risque a sua hunt no mapa, gere os waypoints e o refil, salve, escolha aqui e ligue.\n'

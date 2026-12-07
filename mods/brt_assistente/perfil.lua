@@ -159,7 +159,7 @@ function PERFIL.supplies(h, voc)
     if voc == 'k' then
         local id, n = pot({{130, 7643, 'ultimate health potion'}, {80, 239, 'great health potion'}, {50, 236, 'strong health potion'}, {0, 266, 'health potion'}})
         add(id, 30, 150, n)
-        local id2, n2 = pot({{50, 237, 'strong mana potion'}, {0, 268, 'mana potion'}})
+        local id2, n2 = 268, 'mana potion'   -- servidor: knight so bebe a mana potion comum
         add(id2, 20, 100, n2)
     elseif voc == 'p' then
         if lvl >= 80 then add(7642, 40, 200, 'great spirit potion')
@@ -215,4 +215,23 @@ function PERFIL.resumo(voc, ra, rs, faltou)
     if voc == 'p' then t[#t + 1] = '  Leve a sua municao: o NPC de refil nao vende (Roger vende nas cidades).' end
     t[#t + 1] = '  Cura: magias e potions recomendadas para o seu level.'
     return table.concat(t, '\n')
+end
+
+-- palpite da vocacao pela vida/mana maxima (knight ~0.4 de mana por vida, paladin ~1.4, mago 3+).
+-- So quando os numeros sao confiaveis (o 8.60 corta vida/mana acima de 65535) e o level ja separa.
+function PERFIL.palpiteVoc()
+    local p = g_game.getLocalPlayer()
+    if not p then return nil end
+    local hp, mp, lv = p:getMaxHealth(), p:getMaxMana(), p:getLevel()
+    if lv < 20 or hp <= 0 or mp <= 0 or hp >= 65000 or mp >= 65000 or p:getHealth() > hp or p:getMana() > mp then return nil end
+    -- 8.60: level 8 = 185 vida / 35 mana; por level knight +15/+5, paladin +10/+15, mago +5/+30
+    local r = mp / hp
+    local n = lv - 8
+    local esp = {k = (35 + 5 * n) / (185 + 15 * n), p = (35 + 15 * n) / (185 + 10 * n), m = (35 + 30 * n) / (185 + 5 * n)}
+    local melhor, md
+    for v, e in pairs(esp) do
+        local d = math.abs(math.log(r / e))
+        if not md or d < md then melhor, md = v, d end
+    end
+    return md and md < 0.5 and melhor or nil
 end

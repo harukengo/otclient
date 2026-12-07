@@ -1616,6 +1616,12 @@ function viagens()
     return BRT_VIAGENS or _G.BRT_VIAGENS, BRT_TEMPLOS or _G.BRT_TEMPLOS
 end
 
+-- rota templo -> NPC que compra loot -> templo (dados_viagens.lua)
+function vendas()
+    viagens()
+    return BRT_VENDA or _G.BRT_VENDA
+end
+
 function temploPos(nome)
     local _, t = viagens()
     for _, x in ipairs(t or {}) do if x[1] == nome then return {x = x[2], y = x[3], z = x[4]} end end

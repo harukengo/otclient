@@ -117,6 +117,34 @@ end
 
 local function falar(w) g_game.talk(w) end
 
+-- recusa do servidor (vocacao/level errados para a potion ou magia): a regra fica de lado 1 min e o jogador
+-- e avisado (o caso comum: vocacao errada na aba Cura, entao a cura usava potion/magia de outra vocacao)
+recusadas = setmetatable({}, {__mode = 'k'})
+ultimoUso = nil
+local ultimoAvisoRecusa = 0
+local NOMES_VOC_CURA = {k = 'Knight', p = 'Paladin', s = 'Sorcerer', d = 'Druid'}
+function aoFalaRecusa(nome, nivel, modo, texto)
+    local p = g_game.getLocalPlayer()
+    if p and nome == p:getName() then aoRecusaCura(modo, texto) end
+end
+function aoRecusaCura(mode, texto)
+    if type(texto) ~= 'string' or not ultimoUso or agora() - ultimoUso.t > 1500 then return end
+    local recusa = texto:find('^Only ') or texto:find('vocation', 1, true) or texto:find('You cannot use this', 1, true)
+        or texto:find('You do not have enough mana', 1, true) or texto:find('You need to learn this spell', 1, true)
+        or texto:find('do not have this object', 1, true)
+    if not recusa then return end
+    -- recusa de potion fala de "fluid"/"object"; a de magia nao (evita culpar a regra errada: os icones tambem usam potion)
+    local dePotion = texto:find('fluid', 1, true) or texto:find('object', 1, true)
+    if (ultimoUso.pot and not dePotion) or (not ultimoUso.pot and dePotion) then return end
+    recusadas[ultimoUso.r] = agora() + 60000
+    if agora() - ultimoAvisoRecusa > 20000 then
+        ultimoAvisoRecusa = agora()
+        msg(string.format('[Assistente] Cura: o servidor recusou %s (%s). Vou usar as outras regras. Confira a vocacao na aba Cura (esta: %s).',
+            tostring(ultimoUso.nome), texto:sub(1, 80), NOMES_VOC_CURA[cfg and cfg.voc] or '?'), true)
+    end
+    ultimoUso = nil
+end
+
 -- cura e suporte: roda dentro do motor unico (motor.lua), com os grupos de exhaust compartilhados
 local function tickCura(player, pausado)
     if not cfg then return end
@@ -132,16 +160,16 @@ local function tickCura(player, pausado)
     end
     if not cfg.ligado or pausado or MOTOR.morto(player) then return end
 
-    -- 1) magia de cura: menor limite primeiro
+    -- 1) magia de cura: menor limite primeiro (regra recusada pelo servidor fica de lado 1 min)
     if MOTOR.livre('cura') then
         local melhor
         for _, r in ipairs(cfg.magias) do
-            if r.ativo and hp <= r.lim and (not melhor or r.lim < melhor.lim) then
+            if r.ativo and hp <= r.lim and (recusadas[r] or 0) < t and (not melhor or r.lim < melhor.lim) then
                 local m = magiaPorPalavras(r.w)
                 if podeFalar(m, player) then melhor = r end
             end
         end
-        if melhor and MOTOR.reservar('cura') then falar(melhor.w) end
+        if melhor and MOTOR.reservar('cura') then falar(melhor.w) ultimoUso = {r = melhor, t = t, nome = melhor.w} end
     end
 
     -- 2) potion (grupo de exaustao separado); sem a potion nas bags nao tenta
@@ -149,7 +177,7 @@ local function tickCura(player, pausado)
         local melhor
         for _, r in ipairs(cfg.potions) do
             local v = (r.cond == 'mp') and mp or hp
-            if r.ativo and v <= r.lim then
+            if r.ativo and v <= r.lim and (recusadas[r] or 0) < t then
                 -- HP tem prioridade sobre MP; dentro do mesmo tipo, o menor limite
                 local peso = (r.cond == 'mp' and 1000 or 0) + r.lim
                 -- mochila fechada: o cliente nao ve a potion, mas o servidor acha (usar pelo id, como hotkey)
@@ -157,7 +185,10 @@ local function tickCura(player, pausado)
                 if (not melhor or peso < melhor.peso) and tem then melhor = {r = r, peso = peso} end
             end
         end
-        if melhor and MOTOR.reservar('item') then g_game.useInventoryItemWith(melhor.r.id, player) end
+        if melhor and MOTOR.reservar('item') then
+            g_game.useInventoryItemWith(melhor.r.id, player)
+            ultimoUso = {r = melhor.r, t = t, nome = nomeItem(melhor.r.id), pot = true}
+        end
     end
 
     -- 3) suporte (haste e magic shield so fora de PZ)
@@ -260,6 +291,7 @@ local function criarCura(cont)
     p.vocacao:setCurrentOptionByData(cfg.voc, true)
     p.vocacao.onOptionChange = function(_, _, data)
         cfg.voc = data
+        cfg.vocOk = true
         -- troca magias que a nova vocacao nao tem pela primeira disponivel
         local lista = magiasDe('cura', data)
         for _, r in ipairs(cfg.magias) do
@@ -328,7 +360,8 @@ function montarPerfil(silencioso)
     cfg.potions = {}
     if voc == 'k' then
         table.insert(cfg.potions, {ativo = true, id = pot({{130, 7643}, {80, 239}, {50, 236}, {0, 266}}), cond = 'hp', lim = 45})
-        table.insert(cfg.potions, {ativo = true, id = pot({{50, 237}, {0, 268}}), cond = 'mp', lim = 30})
+        -- servidor: knight so bebe mana potion comum (strong/great mana sao de paladino e mago)
+        table.insert(cfg.potions, {ativo = true, id = 268, cond = 'mp', lim = 30})
     elseif voc == 'p' then
         table.insert(cfg.potions, {ativo = true, id = pot({{80, 7642}, {50, 236}, {0, 266}}), cond = 'hp', lim = 45})
         table.insert(cfg.potions, {ativo = true, id = pot({{80, 7642}, {50, 237}, {0, 268}}), cond = 'mp', lim = 40})
@@ -834,7 +867,7 @@ function suppliesSugeridos()
         return lista[#lista][2]
     end
     if voc == 'k' then
-        return {{id = pot({{130, 7643}, {80, 239}, {50, 236}, {0, 266}}), min = 30, max = 150}, {id = pot({{50, 237}, {0, 268}}), min = 20, max = 100}}
+        return {{id = pot({{130, 7643}, {80, 239}, {50, 236}, {0, 266}}), min = 30, max = 150}, {id = 268, min = 20, max = 100}}
     elseif voc == 'p' then
         if lvl >= 80 then return {{id = 7642, min = 40, max = 200}} end
         return {{id = pot({{50, 236}, {0, 266}}), min = 25, max = 120}, {id = pot({{50, 237}, {0, 268}}), min = 25, max = 120}}
@@ -842,9 +875,34 @@ function suppliesSugeridos()
     return {{id = pot({{80, 238}, {50, 237}, {0, 268}}), min = 50, max = 250}, {id = 266, min = 10, max = 30}}
 end
 
+-- vocacao: o protocolo 8.60 nao manda a vocacao; a primeira vez o Cacar pergunta (o perfil e a cura dependem dela)
+local caixaVoc
+local function perguntarVoc(depois)
+    if caixaVoc and not caixaVoc:isDestroyed() then caixaVoc:destroy() end
+    local palpite = PERFIL and PERFIL.palpiteVoc and PERFIL.palpiteVoc()
+    local dica = palpite == 'k' and '\nPela sua vida/mana parece Knight.' or palpite == 'p' and '\nPela sua vida/mana parece Paladin.'
+        or palpite == 'm' and '\nPela sua vida/mana parece Sorcerer ou Druid.' or ''
+    local function escolher(v)
+        if caixaVoc and not caixaVoc:isDestroyed() then caixaVoc:destroy() end
+        caixaVoc = nil
+        cfg.voc, cfg.vocOk = v, true
+        salvarCfg()
+        msg('Assistente: vocacao ' .. (PERFIL.NOMES_VOC[v] or v) .. ' (troque na aba Cura se precisar).')
+        if depois then depois() end
+    end
+    local function fechar() if caixaVoc and not caixaVoc:isDestroyed() then caixaVoc:destroy() end caixaVoc = nil end
+    caixaVoc = displayGeneralBox('Qual a sua vocacao?', 'A cura, as potions, as magias e as runas do Cacar dependem da vocacao.' .. dica, {
+        {text = 'Knight', callback = function() escolher('k') end},
+        {text = 'Paladin', callback = function() escolher('p') end},
+        {text = 'Sorcerer', callback = function() escolher('s') end},
+        {text = 'Druid', callback = function() escolher('d') end},
+        {text = 'Cancelar', callback = fechar}}, nil, fechar)
+end
+
 -- h = hunt pronta (do editor); nome = cavebot ja gravado em /brt_cavebot
 function cacar(h, nome)
     if not g_game.isOnline() or not cfg then return end
+    if not cfg.vocOk then return perguntarVoc(function() cacar(h, nome) end) end
     local player = g_game.getLocalPlayer()
     local lvl = player and player:getLevel() or 8
     local avisos = {}
@@ -875,6 +933,16 @@ function cacar(h, nome)
         avisos[#avisos + 1] = 'Esta caca fica numa ilha sem barco a partir dos templos: leve o personagem para perto dela (Ver no mapa) e ligue de novo.'
     end
     local temSupply = #((cfg.cave and cfg.cave.supplies) or {}) > 0
+    local CB = modules.brt_cavebot
+    local vds = A and CB and CB.vendas and CB.vendas()
+    if vds and vds[A] and saida and cfg.cave.vender ~= false then
+        saida = saida .. '\nAntes vende o loot (so o que veio de loot) no ' .. vds[A].npc .. ' da cidade.'
+    end
+    local palpite = PERFIL and PERFIL.palpiteVoc and PERFIL.palpiteVoc()
+    if palpite and ((palpite == 'm' and cfg.voc ~= 's' and cfg.voc ~= 'd') or (palpite ~= 'm' and palpite ~= cfg.voc)) then
+        avisos[#avisos + 1] = 'ATENCAO: pela sua vida/mana a vocacao nao parece ' .. (PERFIL.NOMES_VOC[cfg.voc] or '?')
+            .. '. Confira na aba Cura: com a vocacao errada a cura usa potion/magia que o servidor recusa.'
+    end
     if h.caminho and h.caminho ~= '' then
         avisos[#avisos + 1] = 'No caminho do refil/templo tambem nascem: ' .. h.caminho .. ' (o Alvos ataca o que aparecer).'
     end
@@ -957,7 +1025,7 @@ end
 
 function init()
     g_ui.importStyle('brt_assistente')
-    connect(g_game, {onGameStart = aoEntrar, onGameEnd = aoSair})
+    connect(g_game, {onGameStart = aoEntrar, onGameEnd = aoSair, onTextMessage = aoRecusaCura, onTalk = aoFalaRecusa})
     g_keyboard.bindKeyDown('Alt+B', alternarJanela)
     g_keyboard.bindKeyDown('Ctrl+Alt+V', abrirBot)
     g_keyboard.bindKeyDown('Pause', pausaGeral)
@@ -977,7 +1045,7 @@ function init()
 end
 
 function terminate()
-    disconnect(g_game, {onGameStart = aoEntrar, onGameEnd = aoSair})
+    disconnect(g_game, {onGameStart = aoEntrar, onGameEnd = aoSair, onTextMessage = aoRecusaCura, onTalk = aoFalaRecusa})
     g_keyboard.unbindKeyDown('Alt+B', alternarJanela)
     g_keyboard.unbindKeyDown('Ctrl+Alt+V', abrirBot)
     g_keyboard.unbindKeyDown('Pause', pausaGeral)

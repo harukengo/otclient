@@ -68,6 +68,7 @@
 --                    anterior (energy ring sem anel anterior: tira). Clique direito no icone = X e Y.
 --    ringswap, amuletswap -> versao antiga (valores fixos em ICONES_CONFIG)
 --    pausacaca    -> pausa o cavebot e os alvos (a cura continua); de novo = volta como estava
+--  acao refilagora -> o cavebot vai ao refil agora (compra e volta para a caca)
 --    fullchase    -> mantem o modo perseguir sempre ligado
 --    seguirlider  -> segue o lider quando voce nao esta atacando
 --    voltarpos    -> grava a posicao ao ligar e volta para ela quando nao esta atacando
@@ -116,6 +117,7 @@ ICONES_CACA = {
     {nome = 'Perseguir SEMPRE (liga/desliga)', rotulo = 'FullChase', tecla = '', tipo = 'modo', modo = 'fullchase', texto = 'FULL'},
     {nome = 'Voltar para a posicao gravada (liga/desliga)', rotulo = 'Voltar pos', tecla = 'Alt+D', tipo = 'modo', modo = 'voltarpos', texto = 'POS'},
     {nome = 'Pausar cavebot e alvos (a cura continua) liga/desliga', rotulo = 'Pausa caca', tecla = '', tipo = 'modo', modo = 'pausacaca', texto = 'PAUSA'},
+    {nome = 'Refil agora: o cavebot vai ao NPC, compra e volta para a caca', rotulo = 'Refil', tecla = '', tipo = 'acao', acao = 'refilagora', texto = 'REFIL'},
     {nome = 'Swap energy ring: equipa com vida baixa, tira quando volta (clique direito = %)', rotulo = 'Swap E-Ring', tecla = '', tipo = 'modo', modo = 'swapenergy', item = 3051},
     {nome = 'Abrir backpack principal',     rotulo = 'BP',       tecla = 'Alt+O', tipo = 'acao',  acao = 'abrirbp',   item = 2854},
     {nome = 'Abrir proxima backpack',       rotulo = 'Próxima',  tecla = 'Alt+P', tipo = 'acao',  acao = 'proximabp', item = 2869},

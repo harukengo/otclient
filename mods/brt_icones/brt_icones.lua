@@ -811,6 +811,10 @@ local ACOES = {
     mwfrente = mwFrente,
     trap = trap,
     usarsobmouse = usarSobMouse,
+    refilagora = function()
+        local A = modules.brt_assistente
+        if A and A.CAVE and A.CAVE.refilAgora then A.CAVE.refilAgora() else msg('Assistente nao carregado.', true) end
+    end,
     proximabp = proximaBp,
     abrirbp = abrirBp,
     exiva = exiva,

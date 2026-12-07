@@ -113,6 +113,28 @@ end
 
 function MOTOR.dist(a, b) return math.max(math.abs(a.x - b.x), math.abs(a.y - b.y)) end
 
+-- andar ate pos. O autoWalk do cliente nao passa por campos (fogo, veneno, energia: comuns depois de uma
+-- box de dragao) nem por cima de corpo com campo; sem caminho "limpo", anda pelo caminho com campos
+-- (o servidor deixa pisar; e o que um jogador faria). true = mandou andar.
+local PASSA_CAMPO, IGNORA_CRIATURA = 4, 16
+function MOTOR.andar(player, pos)
+    local pp = player:getPosition()
+    if not pos or pp.z ~= pos.z then return false end
+    local ok, dirs = pcall(g_map.findPath, pp, pos, 1500, 0)
+    if ok and type(dirs) == 'table' and #dirs > 0 then player:autoWalk(pos) return true end
+    for _, fl in ipairs({PASSA_CAMPO, PASSA_CAMPO + IGNORA_CRIATURA}) do
+        ok, dirs = pcall(g_map.findPath, pp, pos, 1500, fl)
+        if ok and type(dirs) == 'table' and #dirs > 0 then
+            local d = {}
+            for i = 1, math.min(#dirs, 40) do d[i] = dirs[i] end
+            pcall(g_game.autoWalk, d, pp)
+            return true
+        end
+    end
+    player:autoWalk(pos)
+    return false
+end
+
 -- conta itens (bags abertas + equipamento) por id do cliente
 function MOTOR.contarItens()
     local qtd = {}
